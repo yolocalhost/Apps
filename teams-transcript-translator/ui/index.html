@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Teams Transcript Translator</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg class="icon-defs" aria-hidden="true" focusable="false">
+    <symbol id="i-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 16.2a6 6 0 0 0 0-8.4M4.9 4.9a10 10 0 0 0 0 14.2M19.1 19.1a10 10 0 0 0 0-14.2"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M8 7h8M8 11h6"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.3a6.5 6.5 0 0 1 3.5 5.7"/></symbol>
+    <symbol id="i-area" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4.5L3 9"/><path d="M3 4v5h5M4 13a8 8 0 0 0 14.6 4.5L21 15"/><path d="M21 20v-5h-5"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M7 12h10"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+    <symbol id="i-reveal" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
+  </svg>
+
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <div class="app">
+    <nav class="sidebar" aria-label="Main">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon" aria-hidden="true"><use href="#i-live"/></svg>
+        </span>
+        <span class="brand-name">Transcript<br>Translator</span>
+      </div>
+      <ul class="nav">
+        <li>
+          <button class="nav-item" type="button" data-view="live" aria-current="page" title="Live (⌘1)">
+            <svg class="icon" aria-hidden="true"><use href="#i-live"/></svg>
+            <span class="nav-label">Live</span>
+            <span class="rec-dot" id="nav-rec" hidden><span class="sr-only">(recording)</span></span>
+          </button>
+        </li>
+        <li>
+          <button class="nav-item" type="button" data-view="history" title="History (⌘2)">
+            <svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>
+            <span class="nav-label">History</span>
+          </button>
+        </li>
+        <li>
+          <button class="nav-item" type="button" data-view="vocabulary" title="Vocabulary (⌘3)">
+            <svg class="icon" aria-hidden="true"><use href="#i-book"/></svg>
+            <span class="nav-label">Vocabulary</span>
+          </button>
+        </li>
+        <li>
+          <button class="nav-item" type="button" data-view="participants" title="Participants (⌘4)">
+            <svg class="icon" aria-hidden="true"><use href="#i-users"/></svg>
+            <span class="nav-label">Participants</span>
+            <span class="badge" id="nav-names-count">0</span>
+          </button>
+        </li>
+      </ul>
+      <p class="privacy">
+        <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+        <span>OCR and translation run on this Mac.</span>
+      </p>
+    </nav>
+
+    <main id="main" tabindex="-1">
+      <!-- Live -->
+      <section class="view" id="view-live" aria-labelledby="live-title">
+        <header class="view-header">
+          <div class="title-row">
+            <h1 id="live-title">Live transcript</h1>
+            <span class="run-state" id="run-state" data-state="idle">Ready</span>
+          </div>
+          <div class="toolbar">
+            <fieldset class="segmented" id="language-group">
+              <legend class="sr-only">Meeting language</legend>
+              <label><input type="radio" name="language" value="English" checked><span>English</span></label>
+              <label><input type="radio" name="language" value="German"><span>German</span></label>
+            </fieldset>
+
+            <button class="btn area-btn" type="button" id="area-btn" title="Drag over the Teams transcript on the main display">
+              <span class="area-thumb" id="area-thumb" aria-hidden="true">
+                <svg class="icon" aria-hidden="true"><use href="#i-area"/></svg>
+              </span>
+              <span id="area-label">Select area</span>
+            </button>
+
+            <button class="btn primary start-btn" type="button" id="start-btn" title="Start (⌘↩)">
+              <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
+              <span>Start</span>
+            </button>
+
+            <button class="btn" type="button" id="edit-btn" title="Correct OCR mistakes (⌘E)">
+              <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
+              <span>Edit text</span>
+            </button>
+
+            <span class="toolbar-spacer"></span>
+
+            <fieldset class="segmented" id="layout-group">
+              <legend class="sr-only">Show</legend>
+              <label><input type="radio" name="layout" value="both" checked><span>Both</span></label>
+              <label><input type="radio" name="layout" value="translation"><span>Slovak</span></label>
+              <label><input type="radio" name="layout" value="original"><span>Original</span></label>
+            </fieldset>
+          </div>
+        </header>
+
+        <div class="live-body">
+          <div class="transcript layout-both" id="transcript" tabindex="0" aria-label="Live transcript" hidden>
+            <div class="column-heads" aria-hidden="true">
+              <span class="src" id="source-head">Original · English</span>
+              <span class="tr">Slovak</span>
+            </div>
+            <div id="transcript-blocks"></div>
+          </div>
+
+          <div class="empty-state" id="live-empty">
+            <div class="onboarding" id="onboarding">
+              <h2>Translate a Teams meeting in three steps</h2>
+              <ol class="steps">
+                <li class="step" id="step-language" data-done="true">
+                  <span class="step-mark" aria-hidden="true"></span>
+                  <div class="step-body">
+                    <h3>Choose the meeting language</h3>
+                    <p>Currently <strong id="step-language-value">English</strong>. You can switch it at any time, even during the meeting.</p>
+                  </div>
+                </li>
+                <li class="step" id="step-area">
+                  <span class="step-mark" aria-hidden="true"></span>
+                  <div class="step-body">
+                    <h3>Select the transcript area</h3>
+                    <p>Open the live transcript in Teams, then drag over it on the main display.</p>
+                    <img class="area-preview" id="area-preview" alt="Preview of the selected screen area" width="320" height="200" hidden>
+                    <p class="field-hint warn" id="area-preview-error" hidden></p>
+                    <button class="btn" type="button" id="step-area-btn">
+                      <svg class="icon" aria-hidden="true"><use href="#i-area"/></svg>
+                      <span>Select area</span>
+                    </button>
+                  </div>
+                </li>
+                <li class="step" id="step-start">
+                  <span class="step-mark" aria-hidden="true"></span>
+                  <div class="step-body">
+                    <h3>Start transcribing</h3>
+                    <p>The area is read every second. Stop saves the original and the Slovak translation.</p>
+                    <button class="btn primary" type="button" id="step-start-btn" disabled>
+                      <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
+                      <span>Start</span>
+                    </button>
+                  </div>
+                </li>
+              </ol>
+            </div>
+            <div class="listening" id="listening" hidden>
+              <span class="pulse" aria-hidden="true"></span>
+              <h2>Listening…</h2>
+              <p>Waiting for text in the selected area. Keep the Teams transcript visible on screen.</p>
+            </div>
+          </div>
+
+          <div class="editor" id="editor" hidden>
+            <p class="editor-hint" id="editor-hint"><strong>Correct the original text.</strong> Keep speaker names on their own line and phrases indented by two spaces. Unchanged lines keep their translation; edited lines are translated again.</p>
+            <label class="sr-only" for="editor-text">Transcript text</label>
+            <textarea id="editor-text" spellcheck="true" aria-describedby="editor-hint"></textarea>
+            <div class="editor-actions">
+              <span class="field-hint" id="editor-live-note"></span>
+              <span class="toolbar-spacer"></span>
+              <button class="btn" type="button" id="edit-cancel" title="Cancel (Esc)">Cancel</button>
+              <button class="btn primary" type="button" id="edit-apply" title="Apply edits (⌘E)">
+                <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+                <span>Apply edits</span>
+              </button>
+            </div>
+          </div>
+
+          <button class="jump-latest" type="button" id="jump-latest" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
+            <span>Jump to latest</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- History -->
+      <section class="view" id="view-history" aria-labelledby="history-title" hidden>
+        <header class="view-header">
+          <div class="title-row">
+            <h1 id="history-title">History</h1>
+            <span class="toolbar-spacer"></span>
+            <button class="btn" type="button" id="open-folder">
+              <svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>
+              <span>Open folder</span>
+            </button>
+          </div>
+        </header>
+        <div class="split">
+          <aside class="history-list" aria-label="Saved transcripts">
+            <div class="list-tools">
+              <div class="search-field">
+                <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+                <label class="sr-only" for="history-search">Search transcripts</label>
+                <input type="search" id="history-search" placeholder="Date or speaker" autocomplete="off" spellcheck="false">
+              </div>
+              <button class="btn icon-only" type="button" id="history-refresh" aria-label="Reload transcript list" title="Reload">
+                <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+              </button>
+            </div>
+            <div class="history-items" id="history-items"></div>
+          </aside>
+          <section class="history-detail" id="history-detail" aria-label="Transcript"></section>
+        </div>
+      </section>
+
+      <!-- Vocabulary -->
+      <section class="view" id="view-vocabulary" aria-labelledby="vocabulary-title" hidden>
+        <header class="view-header">
+          <div class="title-row">
+            <h1 id="vocabulary-title">Vocabulary</h1>
+          </div>
+          <p class="view-intro">The most frequent words you don't know yet, with Slovak translations. Mark the ones you know and they won't appear again.</p>
+          <div class="toolbar">
+            <label class="select-field">
+              <span>Session</span>
+              <select id="vocab-session"></select>
+            </label>
+            <fieldset class="segmented" id="vocab-language-group">
+              <legend class="sr-only">Word language</legend>
+              <label><input type="radio" name="vocab-language" value="English" checked><span>English</span></label>
+              <label><input type="radio" name="vocab-language" value="German"><span>German</span></label>
+            </fieldset>
+            <button class="btn icon-only" type="button" id="vocab-refresh" aria-label="Reload words" title="Reload">
+              <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+            </button>
+          </div>
+        </header>
+        <div class="view-body vocab-body">
+          <div class="notice" id="vocab-blocked" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+            <p>Words are available after you stop transcription, so the translation model stays free for the live meeting.</p>
+          </div>
+          <div class="table-card" id="vocab-card">
+            <table class="vocab-table" id="vocab-table" aria-describedby="vocab-summary">
+              <thead>
+                <tr>
+                  <th scope="col" class="col-check"><input type="checkbox" id="vocab-all" aria-label="Select all words"></th>
+                  <th scope="col">Word</th>
+                  <th scope="col" class="col-count">Count</th>
+                  <th scope="col">Slovak</th>
+                </tr>
+              </thead>
+              <tbody id="vocab-rows"></tbody>
+            </table>
+            <div class="table-state" id="vocab-state" role="status"></div>
+          </div>
+          <div class="sticky-actions">
+            <span class="field-hint" id="vocab-summary"></span>
+            <span class="toolbar-spacer"></span>
+            <button class="btn primary" type="button" id="mark-known" disabled>
+              <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+              <span id="mark-known-label">Mark as known</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Participants -->
+      <section class="view" id="view-participants" aria-labelledby="participants-title" hidden>
+        <header class="view-header">
+          <div class="title-row">
+            <h1 id="participants-title">Participants</h1>
+          </div>
+          <p class="view-intro">Names become speaker labels, are recognised in Teams badges and are never translated.</p>
+        </header>
+        <div class="view-body participants-layout">
+          <form class="card names-card" id="names-form">
+            <div class="card-head">
+              <h2><label for="names-editor">Names</label></h2>
+              <span class="field-hint" id="names-count">0 names</span>
+            </div>
+            <textarea id="names-editor" name="participants" spellcheck="false" autocomplete="off" aria-describedby="names-help"></textarea>
+            <p class="field-hint" id="names-help">One name per line. Lines starting with # are ignored. Duplicates are removed when you save.</p>
+            <div class="card-actions">
+              <span class="dirty-note" id="names-dirty" hidden>Unsaved changes</span>
+              <span class="toolbar-spacer"></span>
+              <button class="btn" type="button" id="names-revert" disabled>Revert</button>
+              <button class="btn primary" type="submit" id="names-save" title="Save (⌘S)" disabled>Save</button>
+            </div>
+          </form>
+
+          <section class="card import-card" aria-labelledby="import-title">
+            <h2 id="import-title">Import from the meeting</h2>
+            <ol class="numbered">
+              <li>Open the meeting in Outlook or the Teams calendar and click <strong>Tracking</strong>.</li>
+              <li>Keep this window beside it, not over it.</li>
+              <li>Click <strong>Scan attendees</strong>. The first time, drag over the attendee list.</li>
+              <li>Scroll the list and scan again until the end. Only new names are added.</li>
+            </ol>
+            <div class="card-actions">
+              <button class="btn primary" type="button" id="scan-attendees">
+                <svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg>
+                <span>Scan attendees</span>
+              </button>
+              <button class="btn" type="button" id="attendee-area">
+                <svg class="icon" aria-hidden="true"><use href="#i-area"/></svg>
+                <span>Change area</span>
+              </button>
+            </div>
+            <p class="scan-result" id="scan-result" role="status"></p>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="statusbar">
+    <span class="status-text" id="status-text" role="status">Starting…</span>
+    <span class="toolbar-spacer"></span>
+    <span class="status-meta" id="status-meta"></span>
+  </footer>
+
+  <div class="toasts" id="toasts"></div>
+
+  <dialog class="confirm" id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-body"></p>
+      <div class="card-actions">
+        <span class="toolbar-spacer"></span>
+        <button class="btn" value="cancel" id="confirm-cancel">Keep editing</button>
+        <button class="btn danger" value="ok" id="confirm-ok">Discard</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

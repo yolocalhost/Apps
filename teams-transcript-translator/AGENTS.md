@@ -15,7 +15,8 @@ knowledge across sessions. Use scope `repo:teams-transcript-translator` for work
 
 ## Project Structure
 
-- `app.py` contains the complete local Tkinter application, screen capture, Apple Vision OCR, and translation flow.
+- `app.py` contains the local application backend: the pywebview window and its JS API, screen capture, Apple Vision OCR, and translation flow.
+- `ui/` contains the interface: `index.html`, `styles.css`, and `app.js` for the main window and `select.html` for the area-selection overlay. Plain HTML, CSS, and JavaScript without a build step or npm packages.
 - `meeting_notes.py` extracts English project notes from saved `*_original.txt` transcripts with the internal ECP LLM and stores them in the `memory` MCP server (scope `repo:<project>`, tag `meeting`). It runs after `Stop` and as a CLI.
 - `names.txt` contains optional speaker names, one per line. Keep this file free of secrets.
 - `requirements.txt` lists the small set of Python and macOS dependencies.
@@ -36,7 +37,7 @@ There is no build step. The application requires macOS permissions for Screen Re
 
 ## Coding Style
 
-Use Python with four spaces for indentation, `snake_case` for functions and variables, and `UPPER_SNAKE_CASE` for constants. Prefer small functions, standard-library features, and the existing Tkinter, Quartz, Vision, and `mlx` dependencies. Keep the implementation direct and readable: do not add frameworks, unnecessary libraries, classes, abstraction layers, or configuration systems for small changes. Do not overengineer. Update `README.md` when setup or user-visible behavior changes.
+Use Python with four spaces for indentation, `snake_case` for functions and variables, and `UPPER_SNAKE_CASE` for constants. Prefer small functions, standard-library features, and the existing pywebview, Quartz, Vision, and `mlx` dependencies. In `ui/`, use the CSS variables in `styles.css` and plain JavaScript. Keep the implementation direct and readable: do not add frameworks, unnecessary libraries, classes, abstraction layers, or configuration systems for small changes. Do not overengineer. Update `README.md` when setup or user-visible behavior changes.
 
 ## Testing
 

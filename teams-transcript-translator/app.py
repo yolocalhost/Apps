@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import difflib
+import json
 import os
 import queue
 import re
@@ -14,22 +16,20 @@ from datetime import datetime
 from pathlib import Path
 
 try:
-    import tkinter as tk
-    from tkinter import messagebox, scrolledtext, ttk
+    import webview
 except ModuleNotFoundError as exc:
-    if exc.name == "_tkinter":
-        raise SystemExit(
-            "Chýba Tkinter. Spusti: brew install python-tk@3.14, "
-            "potom znova aktivuj .venv."
-        ) from exc
-    raise
+    raise SystemExit(
+        "pywebview is missing. Run: python3 -m pip install -r requirements.txt"
+    ) from exc
 
 import meeting_notes
 
 try:
+    import AppKit
     import Quartz
     import Vision
 except ImportError:
+    AppKit = None
     Quartz = None
     Vision = None
 
@@ -48,8 +48,11 @@ NAMES_PATH = Path(__file__).with_name("names.txt")
 TRANSCRIPTS_PATH = Path(__file__).with_name("transcripts")
 KNOWN_WORDS_PATH = Path(__file__).with_name("known_words.txt")
 VOCABULARY_TRANSLATIONS_PATH = Path(__file__).with_name("vocabulary_translations.txt")
+UI_PATH = Path(__file__).with_name("ui")
+PREVIEW_MAX_SIZE = 640
 MEETING_NOTES_ENABLED = os.environ.get("TEAMS_TRANSLATOR_MEETING_NOTES", "1") != "0"
 SCAN_INTERVAL = 1.0
+CAPTURE_STOP_TIMEOUT = 30.0
 VOCABULARY_LIMIT = 20
 WORD_PATTERN = re.compile(r"[A-Za-zÀ-ž]+(?:['’-][A-Za-zÀ-ž]+)?")
 OCR_TEXT_PATTERN = re.compile(r"[A-Za-zÀ-ž]{2,}")
@@ -102,6 +105,8 @@ translation_worker = None
 vocabulary_translations = {}
 state = {
     "running": False,
+    "session": 0,
+    "capture_thread": None,
     "region": None,
     "entries": [],
     "next_entry_id": 0,
@@ -182,6 +187,22 @@ def save_known_word(source_language, word, path=KNOWN_WORDS_PATH):
     return True
 
 
+def remove_known_words(source_language, words, path=KNOWN_WORDS_PATH):
+    if not path.exists():
+        return 0
+    removed = {(source_language, word.casefold().strip()) for word in words}
+    kept = []
+    count = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        language, _, word = line.partition("\t")
+        if (language, word.strip().casefold()) in removed:
+            count += 1
+            continue
+        kept.append(line)
+    write_text_atomic(path, "".join(f"{line}\n" for line in kept))
+    return count
+
+
 def load_vocabulary_translations(path=VOCABULARY_TRANSLATIONS_PATH):
     if not path.exists():
         return {}
@@ -216,67 +237,103 @@ def save_vocabulary_translation(source_language, word, translation):
 vocabulary_translations.update(load_vocabulary_translations())
 
 
-def select_region(root, callback):
-    overlay = tk.Toplevel(root)
-    screen_width = root.winfo_screenwidth()
-    screen_height = root.winfo_screenheight()
-    screen_x = root.winfo_vrootx()
-    screen_y = root.winfo_vrooty()
-    overlay.overrideredirect(True)
-    overlay.geometry(
-        f"{screen_width}x{screen_height}+{screen_x}+{screen_y}"
-    )
-    overlay.attributes("-topmost", True)
-    overlay.attributes("-alpha", 0.25)
-    overlay.configure(background="black", cursor="crosshair")
+class AreaSelection:
+    """JS API of the full-screen overlay used to drag over a screen area."""
 
-    canvas = tk.Canvas(overlay, background="black", highlightthickness=0)
-    canvas.pack(fill="both", expand=True)
-    overlay.update_idletasks()
-    overlay.lift()
-    overlay.focus_force()
-    canvas.focus_set()
-    overlay.grab_set()
-    start = {"x": 0, "y": 0}
-    rectangle = {"id": None}
+    def __init__(self, kind, callback):
+        self._kind = kind
+        self._callback = callback
+        self._window = None
+        self._done = False
 
-    def begin(event):
-        start["x"] = event.x
-        start["y"] = event.y
-        rectangle["id"] = canvas.create_rectangle(
-            event.x, event.y, event.x, event.y, outline="#00ff88", width=3
+    def kind(self):
+        return self._kind
+
+    def finish(self, left, top, width, height):
+        if self._done:
+            return
+        self._done = True
+        # macOS keeps the overlay below the menu bar, so add its screen position.
+        region = (
+            int(self._window.x + left),
+            int(self._window.y + top),
+            int(width),
+            int(height),
         )
+        self._close(region if width >= 10 and height >= 10 else None)
 
-    def resize(event):
-        if rectangle["id"] is not None:
-            canvas.coords(
-                rectangle["id"], start["x"], start["y"], event.x, event.y
-            )
+    def cancel(self):
+        if self._done:
+            return
+        self._done = True
+        self._close(None)
 
-    def finish(event):
-        x1 = min(start["x"], event.x)
-        y1 = min(start["y"], event.y)
-        width = abs(event.x - start["x"])
-        height = abs(event.y - start["y"])
-        overlay.grab_release()
-        overlay.destroy()
-        if width >= 10 and height >= 10:
-            callback((int(x1), int(y1), int(width), int(height)))
+    def _close(self, region):
+        def close():
+            self._window.destroy()
+            self._callback(region)
 
-    def cancel(_event):
-        overlay.grab_release()
-        overlay.destroy()
+        # pywebview returns this JS call's result through the overlay, so it must
+        # still exist then; destroying it first leaves a thread waiting forever.
+        timer = threading.Timer(0.15, close)
+        timer.daemon = True
+        timer.start()
 
-    canvas.bind("<ButtonPress-1>", begin)
-    canvas.bind("<B1-Motion>", resize)
-    canvas.bind("<ButtonRelease-1>", finish)
-    overlay.bind("<Escape>", cancel)
+
+def select_region(kind, callback):
+    screen = webview.screens[0]
+    selection = AreaSelection(kind, callback)
+    selection._window = webview.create_window(
+        "Select area",
+        url=str(UI_PATH / "select.html"),
+        js_api=selection,
+        x=screen.x,
+        y=screen.y,
+        width=screen.width,
+        height=screen.height,
+        frameless=True,
+        easy_drag=False,
+        transparent=True,
+        on_top=True,
+        background_color="#000000",
+    )
+
+
+def preview_data_url(image):
+    """Return a small JPEG data URL of a captured CGImage for the area preview."""
+    if AppKit is None:
+        return None
+    width = Quartz.CGImageGetWidth(image)
+    height = Quartz.CGImageGetHeight(image)
+    scale = min(1.0, PREVIEW_MAX_SIZE / max(width, height, 1))
+    if scale < 1.0:
+        small_width = max(1, int(width * scale))
+        small_height = max(1, int(height * scale))
+        context = Quartz.CGBitmapContextCreate(
+            None,
+            small_width,
+            small_height,
+            8,
+            0,
+            Quartz.CGColorSpaceCreateDeviceRGB(),
+            Quartz.kCGImageAlphaPremultipliedLast,
+        )
+        Quartz.CGContextSetInterpolationQuality(context, Quartz.kCGInterpolationHigh)
+        Quartz.CGContextDrawImage(
+            context, Quartz.CGRectMake(0, 0, small_width, small_height), image
+        )
+        image = Quartz.CGBitmapContextCreateImage(context)
+    bitmap = AppKit.NSBitmapImageRep.alloc().initWithCGImage_(image)
+    jpeg = bitmap.representationUsingType_properties_(
+        AppKit.NSBitmapImageFileTypeJPEG, {AppKit.NSImageCompressionFactor: 0.75}
+    )
+    return "data:image/jpeg;base64," + base64.b64encode(bytes(jpeg)).decode("ascii")
 
 
 def capture_image(region):
     if Quartz is None:
         raise RuntimeError(
-            "Chýbajú macOS závislosti. Spusti: python3 -m pip install -r requirements.txt"
+            "macOS dependencies are missing. Run: python3 -m pip install -r requirements.txt"
         )
 
     x, y, width, height = region
@@ -287,7 +344,10 @@ def capture_image(region):
         Quartz.kCGWindowImageDefault,
     )
     if image is None:
-        raise RuntimeError("Oblasť obrazovky sa nedá nasnímať.")
+        raise RuntimeError(
+            "The screen area cannot be captured. Allow Screen Recording in System Settings > "
+            "Privacy & Security."
+        )
     return image
 
 
@@ -295,7 +355,7 @@ def recognize_text_boxes(image, source_language, language_correction=True):
     """Return (text, left, top, width, height) in pixels, ordered top to bottom."""
     if Vision is None:
         raise RuntimeError(
-            "Chýba Apple Vision. Spusti: python3 -m pip install -r requirements.txt"
+            "Apple Vision is missing. Run: python3 -m pip install -r requirements.txt"
         )
 
     request = Vision.VNRecognizeTextRequest.alloc().init()
@@ -864,10 +924,83 @@ def transcript_label(path, root=TRANSCRIPTS_PATH):
 
 
 def open_transcripts_folder(root=TRANSCRIPTS_PATH):
-    if not root.is_dir():
-        messagebox.showinfo("Transcripts", "Zložka s transcriptmi zatiaľ neexistuje.")
-        return
+    root.mkdir(parents=True, exist_ok=True)
     subprocess.run(["open", str(root)], check=False)
+
+
+def resolve_transcript(label, root=TRANSCRIPTS_PATH):
+    """Map a transcript label from the UI back to its _original.txt inside the transcripts folder."""
+    path = (root / f"{label}_original.txt").resolve()
+    if not path.is_relative_to(root.resolve()) or not path.is_file():
+        raise RuntimeError(f"Transcript not found: {label}")
+    return path
+
+
+def read_transcript_blocks(path, names):
+    """Split a saved transcript file into speaker blocks.
+
+    Saved files put a blank line before every speaker heading, so the first line after a blank
+    line is a heading. The very first line is a heading only if it is a known speaker.
+    """
+    if not path.is_file():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    blocks = []
+    after_blank = False
+    for index, raw_line in enumerate(lines):
+        line = raw_line.strip()
+        if not line:
+            after_blank = True
+            continue
+        if index == 0:
+            next_lines = [item.strip() for item in lines[1:]]
+            heading = bool(canonical_speaker_label(line, names)) or line in {
+                next_lines[position + 1]
+                for position, item in enumerate(next_lines[:-1])
+                if not item and next_lines[position + 1]
+            }
+            if heading:
+                blocks.append({"speaker": line, "lines": []})
+            else:
+                blocks.append({"speaker": "", "lines": [line]})
+        elif after_blank or not blocks:
+            blocks.append({"speaker": line, "lines": []})
+        else:
+            blocks[-1]["lines"].append(line)
+        after_blank = False
+    return blocks
+
+
+def transcript_summary(path, root=TRANSCRIPTS_PATH):
+    label = transcript_label(path, root)
+    year, month, day, stem = label.split("/", 3)
+    clock = re.search(r"(\d{2})(\d{2})(\d{2})", stem)
+    speakers = []
+    line_count = 0
+    # The first line is usually a speaker heading; a long sentence means it is not.
+    after_blank = True
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            after_blank = True
+            continue
+        is_heading = after_blank and (
+            line_count or speakers or (len(line.split()) <= 6 and line[-1] not in ".?!,")
+        )
+        if is_heading:
+            if line not in speakers:
+                speakers.append(line)
+        else:
+            line_count += 1
+        after_blank = False
+    return {
+        "label": label,
+        "date": f"{year}-{month}-{day}",
+        "time": f"{clock[1]}:{clock[2]}" if clock else "",
+        "speakers": speakers,
+        "lines": line_count,
+        "has_notes": path.with_name(path.name.replace("_original.txt", "_notes.md")).is_file(),
+    }
 
 
 def load_transcript_entries(path, names):
@@ -1061,16 +1194,16 @@ def save_transcript(entries, root=TRANSCRIPTS_PATH, saved_at=None):
 
 def extract_meeting_notes(original_path):
     def run():
-        events.put(("status", "Transcript uložený. Spracúvam poznámky pre memory..."))
+        events.put(("status", "Transcript saved. Extracting meeting notes…"))
         try:
             notes, _, memory_error = meeting_notes.process_transcript(original_path)
         except Exception as exc:
-            events.put(("status", f"Poznámky zlyhali: {exc}"))
+            events.put(("error", f"Meeting notes failed: {exc}"))
             return
         if memory_error:
-            events.put(("status", f"Poznámky uložené lokálne, memory zlyhala: {memory_error}"))
+            events.put(("error", f"Meeting notes saved locally; memory failed: {memory_error}"))
         else:
-            events.put(("status", f"Poznámky: {meeting_notes.summary_line(notes)}"))
+            events.put(("status", f"Meeting notes: {meeting_notes.summary_line(notes)}"))
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -1094,33 +1227,42 @@ def resave_transcript():
 
 
 def retranslate_entries(entry_ids):
+    # Start replaces state["entries"] with a new list, so this one stays bound to its session.
+    session = state["session"]
+    entries = state["entries"]
+    language = state["source_language"]
+
     def run():
+        saved_paths = state["saved_paths"]
         for entry_id in entry_ids:
-            entry = next(
-                (item for item in state["entries"] if item["id"] == entry_id), None
-            )
+            entry = next((item for item in entries if item["id"] == entry_id), None)
             if entry is None or entry["speaker"] or entry["translation"]:
                 continue
             source = entry["source"]
             try:
-                translation = translate_line(
-                    source, state["source_language"], tuple(state["names"])
-                )
+                translation = translate_line(source, language, tuple(state["names"]))
             except Exception as exc:
-                events.put(("status", f"Preklad úprav zlyhal: {exc}"))
+                events.put(("error", f"Translating edits failed: {exc}"))
                 return
             if entry["source"] != source:
                 continue
             entry["translation"] = translation
-            events.put(
-                ("upsert", entry["id"], source, translation, False, entry["context"])
-            )
-        try:
-            resave_transcript()
-        except Exception as exc:
-            events.put(("status", f"Uloženie úprav zlyhalo: {exc}"))
+            if state["session"] == session:
+                saved_paths = state["saved_paths"]
+                events.put(
+                    ("upsert", entry["id"], source, translation, False, entry["context"])
+                )
+        if state["session"] == session:
+            saved_paths = state["saved_paths"]
+        if not saved_paths:
+            events.put(("status", "Edits translated."))
             return
-        events.put(("status", "Úpravy preložené a uložené."))
+        try:
+            write_transcript_files(entries, *saved_paths)
+        except Exception as exc:
+            events.put(("error", f"Saving edits failed: {exc}"))
+            return
+        events.put(("status", "Edits translated and saved."))
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -1154,7 +1296,7 @@ def load_model():
 
 def translate_text_in_worker(text, source_language):
     if state["model"] is None:
-        events.put(("status", "Načítavam MLX model..."))
+        events.put(("status", "Loading the translation model…"))
         load_model()
 
     from mlx_lm import generate
@@ -1281,8 +1423,12 @@ def translate_vocabulary(words, source_language, request_id):
     events.put(("vocabulary-done", request_id))
 
 
-def capture_loop():
-    while state["running"]:
+def capture_active(session):
+    return state["running"] and state["session"] == session
+
+
+def capture_loop(session):
+    while capture_active(session):
         started = time.monotonic()
         try:
             source_language = state["source_language"]
@@ -1290,10 +1436,12 @@ def capture_loop():
             lines = recognize_text(image, source_language)
             names = tuple(state["names"])
             process_ocr_lines(lines, source_language, names)
-            events.put(("status", "OCR beží"))
+            if capture_active(session):
+                events.put(("status", "Transcribing"))
         except Exception as exc:
-            state["running"] = False
-            events.put(("error", str(exc)))
+            if capture_active(session):
+                state["running"] = False
+                events.put(("capture-error", str(exc), session))
             break
 
         remaining = SCAN_INTERVAL - (time.monotonic() - started)
@@ -1301,20 +1449,18 @@ def capture_loop():
             time.sleep(remaining)
 
 
-def start_capture(
-    source_var, status_var, start_button, stop_button, learn_button, commit_edits=None
-):
+def start_capture(source_language):
     if state["region"] is None:
-        messagebox.showwarning("Oblasť nie je vybraná", "Najprv vyber oblasť transcriptu.")
-        return
+        raise RuntimeError("Select the transcript area first.")
     if state["running"]:
         return
-    if commit_edits is not None:
-        commit_edits()
+    if not wait_for_capture_thread():
+        raise RuntimeError("The previous scan is still finishing. Try again in a moment.")
 
+    state["session"] += 1
     state["running"] = True
-    state["source_language"] = source_var.get()
-    state["entries"].clear()
+    state["source_language"] = source_language
+    state["entries"] = []
     state["transcript_saved"] = False
     state["saved_paths"] = None
     state["next_entry_id"] = 0
@@ -1322,18 +1468,28 @@ def start_capture(
     state["current_speaker"] = ""
     state["revision_entry_id"] = None
     events.put(("reset",))
-    status_var.set("Spúšťam OCR...")
-    start_button.configure(state="disabled")
-    stop_button.configure(state="normal")
-    learn_button.configure(state="disabled")
-    threading.Thread(target=capture_loop, daemon=True).start()
+    events.put(("status", "Starting OCR…"))
+    thread = threading.Thread(target=capture_loop, args=(state["session"],), daemon=True)
+    state["capture_thread"] = thread
+    thread.start()
 
 
-def stop_capture(status_var, start_button, stop_button, learn_button, commit_edits=None):
+def wait_for_capture_thread(timeout=CAPTURE_STOP_TIMEOUT):
+    """Let a scan that is still translating finish, so its lines are saved. Return True when done."""
+    thread = state["capture_thread"]
+    if thread is None or thread is threading.current_thread():
+        return True
+    thread.join(timeout)
+    return not thread.is_alive()
+
+
+def stop_capture(changed_ids=()):
+    """Stop OCR and save participants and the transcript. Return (message, errors)."""
     state["running"] = False
-    changed_ids = commit_edits() if commit_edits is not None else set()
+    wait_for_capture_thread()
     errors = []
     names_saved = False
+    saved_paths = None
     try:
         names_saved = save_pending_names()
     except Exception as exc:
@@ -1350,437 +1506,215 @@ def stop_capture(status_var, start_button, stop_button, learn_button, commit_edi
         except Exception as exc:
             errors.append(f"Transcript: {exc}")
     if errors:
-        status_var.set("Zastavené - uloženie zlyhalo")
-        messagebox.showerror("Uloženie zlyhalo", "\n".join(errors))
-    else:
-        saved_messages = []
-        if names_saved:
-            saved_messages.append("Participants saved.")
-        if saved_paths:
-            saved_messages.append("Transcript uložený.")
-        elif resaved:
-            saved_messages.append("Transcript aktualizovaný s úpravami.")
-        status_var.set(" ".join(saved_messages) or "Zastavené - nič na uloženie.")
-        if changed_ids:
-            retranslate_entries(changed_ids)
-        if saved_paths and MEETING_NOTES_ENABLED:
-            extract_meeting_notes(saved_paths[0])
-    start_button.configure(state="normal")
-    stop_button.configure(state="disabled")
-    learn_button.configure(state="normal")
+        return "Stopped, but saving failed.", errors
+
+    messages = []
+    if names_saved:
+        messages.append("Participants saved.")
+    if saved_paths:
+        messages.append("Transcript saved.")
+    elif resaved:
+        messages.append("Transcript updated with your edits.")
+    if changed_ids:
+        retranslate_entries(changed_ids)
+    if saved_paths and MEETING_NOTES_ENABLED:
+        extract_meeting_notes(saved_paths[0])
+    return " ".join(messages) or "Stopped. Nothing to save.", []
 
 
-def build_ui():
-    root = tk.Tk()
-    root.title("Teams Transcript Translator")
-    root.geometry("1100x650")
-    root.minsize(800, 450)
+def entry_payload(entry):
+    return {
+        "id": entry["id"],
+        "source": entry["source"],
+        "translation": entry.get("translation", ""),
+        "speaker": bool(entry["speaker"]),
+        "context": entry.get("context", ""),
+    }
 
-    state["names"] = load_names()
-    state["saved_names"] = list(state["names"])
-    state["names_dirty"] = False
 
-    source_var = tk.StringVar(value="English")
-    status_var = tk.StringVar(value="Vyber oblasť transcriptu.")
-    region_var = tk.StringVar(value="Oblasť: nevybraná")
+def editable_text(entries):
+    """Render entries as editable text: speaker headings, phrases indented by two spaces."""
+    lines = []
+    displayed_speaker = ""
+    for entry in entries:
+        heading = entry["source"] if entry["speaker"] else entry.get("context", "")
+        if heading and (entry["speaker"] or heading != displayed_speaker):
+            if lines:
+                lines.append("")
+            lines.append(heading)
+            displayed_speaker = heading
+        if not entry["speaker"]:
+            lines.append("  " + entry["source"])
+    return "\n".join(lines) + ("\n" if lines else "")
 
-    toolbar = ttk.Frame(root, padding=10)
-    toolbar.pack(fill="x")
-    ttk.Label(toolbar, text="Vstup:").pack(side="left")
-    source_menu = ttk.Combobox(
-        toolbar, textvariable=source_var, values=("English", "German"), state="readonly", width=10
-    )
-    source_menu.pack(side="left", padx=(6, 12))
 
-    def source_changed(_event=None):
-        state["source_language"] = source_var.get()
+def event_payload(event):
+    if isinstance(event, dict):
+        return event
+    kind = event[0]
+    if kind == "upsert":
+        entry_id, source, translation, speaker, context = event[1:]
+        return {
+            "type": "upsert",
+            "entry": {
+                "id": entry_id,
+                "source": source,
+                "translation": translation,
+                "speaker": bool(speaker),
+                "context": context,
+            },
+        }
+    if kind in ("status", "error"):
+        return {"type": kind, "message": event[1]}
+    if kind == "reset":
+        return {"type": "reset"}
+    if kind == "vocabulary-row":
+        _, request_id, index, translation = event
+        return {
+            "type": kind,
+            "request_id": request_id,
+            "index": index,
+            "translation": translation,
+        }
+    if kind == "vocabulary-done":
+        return {"type": kind, "request_id": event[1]}
+    if kind == "vocabulary-error":
+        return {"type": kind, "request_id": event[1], "message": event[2]}
+    return None
+
+
+class Api:
+    """Methods the web UI in ui/app.js calls through pywebview."""
+
+    def __init__(self):
+        self._window = None
+        self._lock = threading.RLock()
+        self._ready = threading.Event()
+        self._edit = {"active": False, "snapshot": [], "draft": None}
+        self._close_warned = False
+
+    # Live transcription
+
+    def ready(self):
+        self._ready.set()
+        return self.snapshot()
+
+    def snapshot(self):
+        return {
+            "running": state["running"],
+            "language": state["source_language"],
+            "region": state["region"],
+            "attendee_area": state["attendee_region"] is not None,
+            "entries": [entry_payload(entry) for entry in list(state["entries"])],
+            "editing": self._edit["active"],
+            "names": list(state["names"]),
+            "names_dirty": state["names_dirty"],
+            "saved": state["saved_paths"] is not None,
+        }
+
+    def set_language(self, language):
+        if language not in STOPWORDS:
+            raise RuntimeError(f"Unsupported language: {language}")
+        state["source_language"] = language
         state["active_entry_id"] = None
-        status_var.set(f"Vstupný jazyk: {state['source_language']}")
+        return language
 
-    source_menu.bind("<<ComboboxSelected>>", source_changed)
-
-    def choose_region():
-        select_region(root, set_region)
-
-    def set_region(region):
-        state["region"] = region
-        region_var.set(f"Oblasť: {region[2]} x {region[3]} px")
-        status_var.set("Oblasť vybraná. Pripravené na OCR.")
-
-    ttk.Button(toolbar, text="Select area", command=choose_region).pack(side="left")
-    start_button = ttk.Button(toolbar, text="Start", command=lambda: start_capture(
-        source_var, status_var, start_button, stop_button, learn_button, commit_edits
-    ))
-    start_button.pack(side="left", padx=(6, 0))
-    stop_button = ttk.Button(toolbar, text="Stop", state="disabled", command=lambda: stop_capture(
-        status_var, start_button, stop_button, learn_button, commit_edits
-    ))
-    stop_button.pack(side="left", padx=6)
-    learn_button = ttk.Button(
-        toolbar, text="Learn words", command=lambda: open_vocabulary()
-    )
-    learn_button.pack(side="left")
-    edit_button = ttk.Button(toolbar, text="Edit text", command=lambda: toggle_editing())
-    edit_button.pack(side="left", padx=(6, 0))
-    ttk.Button(
-        toolbar, text="Participants", command=lambda: open_participants()
-    ).pack(side="left", padx=(6, 0))
-    ttk.Button(
-        toolbar, text="Transcripts", command=open_transcripts_folder
-    ).pack(side="left", padx=(6, 0))
-    ttk.Label(toolbar, textvariable=region_var).pack(side="left", padx=8)
-    ttk.Label(toolbar, textvariable=status_var).pack(side="right")
-
-    content = ttk.Frame(root, padding=(10, 0, 10, 10))
-    content.pack(fill="both", expand=True)
-    content.columnconfigure(0, weight=1)
-    content.columnconfigure(1, weight=1)
-    content.rowconfigure(1, weight=1)
-    ttk.Label(content, text="OCR vstup").grid(row=0, column=0, sticky="w", padx=(0, 5))
-    ttk.Label(content, text="Slovenský preklad").grid(row=0, column=1, sticky="w", padx=(5, 0))
-    input_box = scrolledtext.ScrolledText(content, wrap="word", state="disabled")
-    output_box = scrolledtext.ScrolledText(content, wrap="word", state="disabled")
-    input_box.grid(row=1, column=0, sticky="nsew", padx=(0, 5))
-    output_box.grid(row=1, column=1, sticky="nsew", padx=(5, 0))
-
-    input_box.tag_configure("speaker", font=("Menlo", 13, "bold"))
-    output_box.tag_configure("speaker", font=("Menlo", 13, "bold"))
-
-    edit = {"active": False, "snapshot": []}
-    vocabulary = {"id": 0, "window": None, "tree": None, "items": []}
-    participants = {"window": None}
-
-    def open_participants():
-        existing = participants["window"]
-        if existing is not None and existing.winfo_exists():
-            existing.lift()
-            return
-
-        window = tk.Toplevel(root)
-        participants["window"] = window
-        window.title("Edit participants")
-        window.geometry("540x460")
-        window.minsize(420, 320)
-        window.transient(root)
-
-        ttk.Label(
-            window,
-            text=(
-                "Enter one participant per line. Changes during transcription are saved after Stop. "
-                "Scan attendees reads the meeting's attendee list from the screen; scroll the list "
-                "and scan again to add the rest."
-            ),
-            wraplength=500,
-        ).pack(fill="x", padx=12, pady=(12, 6))
-        editor = scrolledtext.ScrolledText(window, wrap="word", height=14)
-        editor.pack(fill="both", expand=True, padx=12, pady=6)
-        editor.insert("1.0", "\n".join(state["names"]))
-        scan_var = tk.StringVar()
-        ttk.Label(window, textvariable=scan_var, wraplength=500).pack(fill="x", padx=12)
-
-        actions = ttk.Frame(window)
-        actions.pack(fill="x", padx=12, pady=(6, 12))
-        ttk.Button(actions, text="Cancel", command=window.destroy).pack(side="right")
-
-        def store_participants():
-            names = normalize_names(editor.get("1.0", "end").splitlines())
-            state["names"] = names
-            state["names_dirty"] = names != state["saved_names"]
-            if state["running"]:
-                return "Participants updated; saved after Stop."
-            return "Participants saved." if save_pending_names() else "Participants unchanged."
-
-        def apply_participants():
+    def select_area(self, kind):
+        def done(region):
+            if region is None:
+                events.put({"type": "area-cancelled", "kind": kind})
+                return
+            if kind == "attendees":
+                state["attendee_region"] = region
+                events.put({"type": "area", "kind": kind, "region": region})
+                return
+            state["region"] = region
+            # Let the overlay disappear before the preview is captured.
+            time.sleep(0.3)
+            preview, preview_error = None, None
             try:
-                status_var.set(store_participants())
+                preview = preview_data_url(capture_image(region))
             except Exception as exc:
-                status_var.set("Participant names could not be saved.")
-                messagebox.showerror("Save participants", str(exc))
-                return
-            window.destroy()
-
-        def scan_attendees():
-            if not window.winfo_exists():
-                return
-            if state["attendee_region"] is None:
-                select_attendee_area()
-                return
-            scan_var.set("Scanning attendees...")
-            window.update_idletasks()
-            try:
-                boxes = recognize_text_boxes(
-                    capture_image(state["attendee_region"]),
-                    "English",
-                    language_correction=False,
-                )
-                current = normalize_names(editor.get("1.0", "end").splitlines())
-                found = parse_attendee_boxes(boxes, current)
-                if found:
-                    text = editor.get("1.0", "end-1c").rstrip("\n")
-                    editor.delete("1.0", "end")
-                    editor.insert("1.0", "\n".join(filter(None, [text, *found])))
-                    editor.see("end")
-                    status_var.set(store_participants())
-            except Exception as exc:
-                scan_var.set("Attendee scan failed.")
-                messagebox.showerror("Scan attendees", str(exc), parent=window)
-                return
-            if found:
-                scan_var.set(f"Added {len(found)}: " + ", ".join(found))
-            else:
-                scan_var.set("No new attendees found. Scroll the list and scan again.")
-
-        def set_attendee_area(region):
-            state["attendee_region"] = region
-            # Let the selection overlay disappear before the screen is captured.
-            window.after(300, scan_attendees)
-
-        def select_attendee_area():
-            scan_var.set("Drag over the attendee list (Esc cancels).")
-            select_region(root, set_attendee_area)
-
-        ttk.Button(actions, text="Apply", command=apply_participants).pack(
-            side="right", padx=(0, 6)
-        )
-        ttk.Button(actions, text="Scan attendees", command=scan_attendees).pack(side="left")
-        ttk.Button(actions, text="Attendee area", command=select_attendee_area).pack(
-            side="left", padx=(6, 0)
-        )
-
-    def open_vocabulary():
-        if state["running"]:
-            return
-        existing = vocabulary["window"]
-        if existing is not None and existing.winfo_exists():
-            existing.lift()
-            return
-
-        saved_sessions = available_transcripts()
-        if not state["entries"] and not saved_sessions:
-            messagebox.showinfo("Session words", "V tejto session sa nenašli žiadne nové slová.")
-            return
-
-        names = load_names()
-        current_session = "Aktuálna session"
-        session_paths = {current_session: None}
-        session_options = [current_session]
-        for path in saved_sessions:
-            label = transcript_label(path)
-            session_paths[label] = path
-            session_options.append(label)
-
-        window = tk.Toplevel(root)
-        window.title("Session words")
-        window.geometry("760x560")
-        window.minsize(560, 360)
-        window.transient(root)
-
-        controls = ttk.Frame(window)
-        controls.pack(fill="x", padx=12, pady=(12, 6))
-        session_var = tk.StringVar(value=current_session)
-        language_var = tk.StringVar(value=source_var.get())
-        ttk.Label(controls, text="Session:").grid(row=0, column=0, sticky="w")
-        session_menu = ttk.Combobox(
-            controls,
-            textvariable=session_var,
-            values=session_options,
-            state="readonly",
-            width=54,
-        )
-        session_menu.grid(row=0, column=1, sticky="ew", padx=(8, 0))
-        ttk.Label(controls, text="Jazyk:").grid(row=1, column=0, sticky="w", pady=(8, 0))
-        language_menu = ttk.Combobox(
-            controls,
-            textvariable=language_var,
-            values=("English", "German"),
-            state="readonly",
-            width=12,
-        )
-        language_menu.grid(row=1, column=1, sticky="w", padx=(8, 0), pady=(8, 0))
-        controls.columnconfigure(1, weight=1)
-
-        summary_var = tk.StringVar()
-        ttk.Label(
-            window,
-            textvariable=summary_var,
-        ).pack(anchor="w", padx=12, pady=(0, 6))
-
-        tree = ttk.Treeview(
-            window,
-            columns=("word", "count", "translation"),
-            show="headings",
-            selectmode="extended",
-        )
-        tree.heading("word", text="Slovo")
-        tree.heading("count", text="Počet")
-        tree.heading("translation", text="Slovenský preklad")
-        tree.column("word", width=180, anchor="w")
-        tree.column("count", width=70, anchor="center")
-        tree.column("translation", width=300, anchor="w")
-        tree.pack(fill="both", expand=True, padx=12, pady=(0, 6))
-
-        actions = ttk.Frame(window)
-        actions.pack(fill="x", padx=12, pady=(0, 4))
-        mark_known_button = ttk.Button(actions, text="Už viem", state="disabled")
-        mark_known_button.pack(side="left")
-        ttk.Button(actions, text="Obnoviť", command=lambda: refresh_vocabulary()).pack(
-            side="left", padx=(8, 0)
-        )
-        ttk.Label(
-            window,
-            text="Vyber slová, ktoré už vieš, a klikni na Už viem. Nabudúce sa nezobrazia.",
-        ).pack(anchor="w", padx=12, pady=(0, 12))
-
-        vocabulary.update({"window": window, "tree": tree, "items": []})
-
-        def refresh_vocabulary():
-            vocabulary["id"] += 1
-            request_id = vocabulary["id"]
-            selected_path = session_paths[session_var.get()]
-            try:
-                if selected_path is None:
-                    entries = state["entries"]
-                else:
-                    entries = load_transcript_entries(selected_path, names)
-                language = language_var.get()
-                rows = frequent_words(entries, language, names)
-            except Exception as exc:
-                summary_var.set("Session sa nedá načítať.")
-                mark_known_button.configure(state="disabled")
-                for item in tree.get_children():
-                    tree.delete(item)
-                vocabulary["items"] = []
-                messagebox.showerror("Session words", str(exc))
-                return
-
-            for item in tree.get_children():
-                tree.delete(item)
-            items = []
-            for word, count in rows:
-                items.append(
-                    tree.insert("", "end", values=(word, count, "Prekladám..."))
-                )
-            vocabulary["items"] = items
-            mark_known_button.configure(
-                state="normal" if rows else "disabled"
+                preview_error = str(exc)
+            events.put(
+                {
+                    "type": "area",
+                    "kind": kind,
+                    "region": region,
+                    "preview": preview,
+                    "preview_error": preview_error,
+                }
             )
-            summary_var.set(
-                f"{session_var.get()} - {language} -> Slovak ({len(rows)} nových slov)"
-            )
-            if not rows:
-                status_var.set("V tejto session sa nenašli žiadne nové slová.")
-                return
 
-            status_var.set("Prekladám najčastejšie slová...")
-            threading.Thread(
-                target=translate_vocabulary,
-                args=(rows, language, request_id),
-                daemon=True,
-            ).start()
+        select_region(kind, done)
 
-        def mark_known():
-            selected_items = tree.selection()
-            if not selected_items:
-                status_var.set("Najprv vyber slová, ktoré už vieš.")
-                return
+    def start(self, draft=None):
+        with self._lock:
+            if self._edit["active"]:
+                self._apply_edit(draft, translate=False)
+            start_capture(state["source_language"])
+            return self.snapshot()
 
-            try:
-                saved_count = sum(
-                    save_known_word(language_var.get(), tree.set(item, "word"))
-                    for item in selected_items
-                )
-            except Exception as exc:
-                messagebox.showerror("Uloženie známych slov", str(exc))
-                return
+    def stop(self, draft=None):
+        with self._lock:
+            state["running"] = False
+            changed_ids = set()
+            edit_error = None
+            if self._edit["active"]:
+                result = self._apply_edit(draft, translate=False)
+                changed_ids = result["changed_ids"]
+                edit_error = result["error"]
+            message, errors = stop_capture(changed_ids)
+            if edit_error:
+                errors.insert(0, edit_error)
+            return {"message": message, "errors": errors, "snapshot": self.snapshot()}
 
-            refresh_vocabulary()
-            status_var.set(f"Uložené ako známe: {saved_count}.")
+    # Editing
 
-        mark_known_button.configure(command=mark_known)
-        session_menu.bind("<<ComboboxSelected>>", lambda _event: refresh_vocabulary())
-        language_menu.bind("<<ComboboxSelected>>", lambda _event: refresh_vocabulary())
+    def begin_edit(self):
+        with self._lock:
+            snapshot = [dict(entry) for entry in state["entries"]]
+            self._edit.update(active=True, snapshot=snapshot, draft=None)
+            return editable_text(snapshot)
 
-        def close_vocabulary():
-            vocabulary.update({"window": None, "tree": None, "items": []})
-            window.destroy()
+    def set_edit_draft(self, text):
+        if self._edit["active"]:
+            self._edit["draft"] = text
 
-        window.protocol("WM_DELETE_WINDOW", close_vocabulary)
-        refresh_vocabulary()
+    def cancel_edit(self):
+        with self._lock:
+            self._edit.update(active=False, snapshot=[], draft=None)
+            return self.snapshot()
 
-    def render_entries():
-        if edit["active"]:
-            return
-        for box in (input_box, output_box):
-            box.configure(state="normal")
-            box.delete("1.0", "end")
+    def apply_edit(self, text):
+        with self._lock:
+            result = self._apply_edit(text, translate=True)
+            return {
+                "message": result["message"],
+                "error": result["error"],
+                "snapshot": self.snapshot(),
+            }
 
-        displayed_speaker = ""
-        for index, entry in enumerate(state["entries"]):
-            if entry["speaker"]:
-                if index:
-                    input_box.insert("end", "\n")
-                    output_box.insert("end", "\n")
-                input_box.insert("end", entry["source"] + "\n", "speaker")
-                output_box.insert("end", entry["translation"] + "\n", "speaker")
-                displayed_speaker = entry["source"]
-                continue
+    def _apply_edit(self, text, translate):
+        if not self._edit["active"]:
+            return {"changed_ids": set(), "message": "No changes.", "error": None}
+        text = self._edit["draft"] if text is None else text
+        snapshot = self._edit["snapshot"]
+        if text is None:
+            self._edit.update(active=False, snapshot=[], draft=None)
+            return {"changed_ids": set(), "message": "No changes.", "error": None}
 
-            context = entry.get("context", "")
-            if context and context != displayed_speaker:
-                input_box.insert("end", "\n")
-                output_box.insert("end", "\n")
-                input_box.insert("end", context + "\n", "speaker")
-                output_box.insert("end", context + "\n", "speaker")
-                displayed_speaker = context
-            input_box.insert("end", "  " + entry["source"] + "\n")
-            output_box.insert("end", "  " + entry["translation"] + "\n")
+        entries, changed_ids = apply_edited_entries(text, tuple(state["names"]), snapshot)
 
-        for box in (input_box, output_box):
-            box.see("end")
-            box.configure(state="disabled")
-
-    def toggle_editing():
-        if edit["active"]:
-            apply_edits()
-            return
-
-        render_entries()
-        edit["active"] = True
-        edit["snapshot"] = [dict(entry) for entry in state["entries"]]
-        input_box.configure(state="normal")
-        input_box.focus_set()
-        input_box.mark_set("insert", "end-1c")
-        edit_button.configure(text="Apply edits")
-        status_var.set(
-            "Uprav text a klikni Apply edits. Nový text z OCR sa doplní po použití úprav."
-        )
-
-    def commit_edits():
-        """Apply pending edit-mode text; Stop retranslates the returned ids itself."""
-        if not edit["active"]:
-            return set()
-        return apply_edits(translate=False)
-
-    def apply_edits(translate=True):
-        text = input_box.get("1.0", "end")
-        try:
-            entries, changed_ids = apply_edited_entries(
-                text, tuple(state["names"]), edit["snapshot"]
-            )
-        except Exception as exc:
-            status_var.set("Úpravy sa nepodarilo použiť.")
-            messagebox.showerror("Úpravy transcriptu", str(exc))
-            return set()
-
-        # Lines scanned while the panel was being edited are not part of the text; keep them.
-        snapshot_by_id = {entry["id"]: entry for entry in edit["snapshot"]}
+        # Lines scanned while the text was being edited are not part of it; keep them.
+        snapshot_by_id = {entry["id"]: entry for entry in snapshot}
         live_by_id = {entry["id"]: entry for entry in state["entries"]}
         for entry in entries:
             live = live_by_id.get(entry["id"])
-            snapshot = snapshot_by_id.get(entry["id"])
-            if live is None or snapshot is None or entry["speaker"]:
+            old = snapshot_by_id.get(entry["id"])
+            if live is None or old is None or entry["speaker"]:
                 continue
-            if comparable_line(entry["source"]) == comparable_line(snapshot["source"]):
+            if comparable_line(entry["source"]) == comparable_line(old["source"]):
                 # Untouched line: OCR may have extended it meanwhile, so the live version wins.
                 entry["source"] = live["source"]
                 entry["translation"] = live.get("translation", "")
@@ -1794,113 +1728,214 @@ def build_ui():
         state["active_entry_id"] = None
         state["revision_entry_id"] = None
         state["current_speaker"] = entries[-1]["context"] if entries else ""
-        edit["snapshot"] = []
-        edit["active"] = False
-        edit_button.configure(text="Edit text")
-        render_entries()
+        self._edit.update(active=False, snapshot=[], draft=None)
 
         try:
             saved = resave_transcript()
         except Exception as exc:
-            status_var.set("Úpravy použité, uloženie zlyhalo.")
-            messagebox.showerror("Uloženie úprav", str(exc))
-            return changed_ids
+            return {
+                "changed_ids": changed_ids,
+                "message": "Edits applied.",
+                "error": f"Saving edits failed: {exc}",
+            }
 
         if changed_ids and translate:
-            status_var.set("Upravované riadky prekladám...")
+            message = "Translating edited lines…"
             retranslate_entries(changed_ids)
         elif changed_ids:
-            status_var.set(
-                "Úpravy uložené, preklad doplním po Stop." if saved else "Úpravy použité."
-            )
+            message = "Edits saved; translation follows after Stop." if saved else "Edits applied."
         else:
-            status_var.set("Úpravy uložené." if saved else "Úpravy použité.")
-        return changed_ids
+            message = "Edits saved." if saved else "Edits applied."
+        return {"changed_ids": changed_ids, "message": message, "error": None}
 
-    def process_events():
-        try:
-            while True:
-                event = events.get_nowait()
-                if event[0] == "status":
-                    status_var.set(event[1])
-                elif event[0] == "reset":
-                    render_entries()
-                elif event[0] == "upsert":
-                    entry_id, source, translation, speaker, context = event[1:]
-                    for current in state["entries"]:
-                        if current["id"] == entry_id:
-                            current.update(
-                                source=source,
-                                translation=translation,
-                                speaker=speaker,
-                                context=context,
-                            )
-                            break
-                    else:
-                        state["entries"].append(
-                            {
-                                "id": entry_id,
-                                "source": source,
-                                "translation": translation,
-                                "speaker": speaker,
-                                "context": context,
-                            }
-                        )
-                    render_entries()
-                elif event[0] == "error":
-                    status_var.set("Chyba")
-                    start_button.configure(state="normal")
-                    stop_button.configure(state="disabled")
-                    learn_button.configure(state="normal")
-                    messagebox.showerror("Aplikácia", event[1])
-                elif event[0] == "vocabulary-row":
-                    _, request_id, index, translation = event
-                    if (
-                        request_id == vocabulary["id"]
-                        and vocabulary["tree"] is not None
-                        and vocabulary["tree"].winfo_exists()
-                        and index < len(vocabulary["items"])
-                    ):
-                        vocabulary["tree"].set(
-                            vocabulary["items"][index], "translation", translation
-                        )
-                elif event[0] == "vocabulary-done":
-                    _, request_id = event
-                    if request_id == vocabulary["id"]:
-                        status_var.set("Slová pripravené.")
-                elif event[0] == "vocabulary-error":
-                    _, request_id, error = event
-                    if request_id == vocabulary["id"]:
-                        status_var.set("Preklad slov zlyhal")
-                        messagebox.showerror("Session words", error)
-        except queue.Empty:
-            pass
-        root.after(200, process_events)
+    # Participants
 
-    def close():
+    def save_participants(self, text):
+        with self._lock:
+            names = normalize_names(text.splitlines())
+            state["names"] = names
+            state["names_dirty"] = names != state["saved_names"]
+            if state["running"]:
+                message = "Participants updated. They are saved when you stop."
+            else:
+                message = "Participants saved." if save_pending_names() else "No changes."
+            return {"message": message, "names": list(state["names"])}
+
+    def scan_attendees(self, text):
+        if state["attendee_region"] is None:
+            return {"needs_area": True}
+        boxes = recognize_text_boxes(
+            capture_image(state["attendee_region"]),
+            "English",
+            language_correction=False,
+        )
+        current = normalize_names(text.splitlines())
+        found = parse_attendee_boxes(boxes, current)
+        result = {"found": found, "text": text}
+        if found:
+            result["text"] = "\n".join(filter(None, [text.rstrip("\n"), *found]))
+            result.update(self.save_participants(result["text"]))
+        return result
+
+    # History
+
+    def list_transcripts(self):
+        summaries = []
+        for path in available_transcripts():
+            with suppress(OSError, ValueError, UnicodeDecodeError):
+                summaries.append(transcript_summary(path))
+        return summaries
+
+    def get_transcript(self, label):
+        path = resolve_transcript(label)
+        names = tuple(state["names"])
+        notes_path = path.with_name(path.name.replace("_original.txt", "_notes.md"))
+        translation_path = path.with_name(
+            path.name.replace("_original.txt", "_translation.txt")
+        )
+        return {
+            "summary": transcript_summary(path),
+            "original": read_transcript_blocks(path, names),
+            "translation": read_transcript_blocks(translation_path, names),
+            "notes": notes_path.read_text(encoding="utf-8") if notes_path.is_file() else None,
+        }
+
+    def reveal_transcript(self, label):
+        subprocess.run(["open", "-R", str(resolve_transcript(label))], check=False)
+
+    def open_transcripts_folder(self):
+        open_transcripts_folder()
+
+    # Vocabulary
+
+    def load_vocabulary(self, label, language, request_id):
+        if state["running"]:
+            raise RuntimeError("Stop transcription to review session words.")
+        if language not in STOPWORDS:
+            raise RuntimeError(f"Unsupported language: {language}")
+        names = load_names()
+        if label:
+            entries = load_transcript_entries(resolve_transcript(label), names)
+        else:
+            entries = state["entries"]
+        rows = frequent_words(entries, language, names)
+
+        with vocabulary_translation_lock:
+            cached = dict(vocabulary_translations)
+        if rows:
+            threading.Thread(
+                target=translate_vocabulary,
+                args=(rows, language, request_id),
+                daemon=True,
+            ).start()
+        return {
+            "rows": [
+                {
+                    "word": word,
+                    "count": count,
+                    "translation": cached.get((language, word.casefold().strip())),
+                }
+                for word, count in rows
+            ],
+        }
+
+    def mark_known(self, language, words):
+        return sum(save_known_word(language, word) for word in words)
+
+    def unmark_known(self, language, words):
+        return remove_known_words(language, words)
+
+    # Window plumbing
+
+    def _dispatch_events(self):
+        self._ready.wait()
+        while True:
+            event = events.get()
+            if isinstance(event, tuple) and event[0] == "capture-error":
+                with self._lock:
+                    if event[2] != state["session"]:
+                        continue
+                    message, errors = stop_capture()
+                payload = {
+                    "type": "capture-error",
+                    "message": event[1],
+                    "stop": {"message": message, "errors": errors},
+                    "snapshot": self.snapshot(),
+                }
+            else:
+                payload = event_payload(event)
+            if payload is None:
+                continue
+            with suppress(Exception):
+                self._window.run_js(f"window.app && window.app.onEvent({json.dumps(payload)})")
+
+    def _on_closing(self):
         state["running"] = False
-        try:
-            commit_edits()
-        except Exception as exc:
-            messagebox.showerror("Úpravy transcriptu", str(exc))
-        try:
-            save_pending_names()
-        except Exception as exc:
-            messagebox.showerror("Uloženie účastníkov", str(exc))
-        try:
-            save_current_transcript()
-        except Exception as exc:
-            messagebox.showerror("Uloženie transcriptu", str(exc))
-        try:
-            resave_transcript()
-        except Exception as exc:
-            messagebox.showerror("Uloženie úprav", str(exc))
-        root.destroy()
+        wait_for_capture_thread(timeout=5.0)
+        errors = []
+        if self._edit["active"]:
+            with suppress(Exception):
+                result = self._apply_edit(None, translate=False)
+                if result["error"]:
+                    errors.append(result["error"])
+        for label, action in (
+            ("Participants", save_pending_names),
+            ("Transcript", save_current_transcript),
+            ("Edits", resave_transcript),
+        ):
+            try:
+                action()
+            except Exception as exc:
+                errors.append(f"{label}: {exc}")
+        if errors and not self._close_warned:
+            self._close_warned = True
+            # Capture and editing already ended above; let the UI show that.
+            events.put({"type": "sync", "snapshot": self.snapshot()})
+            events.put(
+                (
+                    "error",
+                    "Could not save before closing. Close the window again to quit anyway. "
+                    + " ".join(errors),
+                )
+            )
+            return False
+        return True
 
-    root.protocol("WM_DELETE_WINDOW", close)
-    root.after(200, process_events)
-    return root
+
+def system_prefers_dark():
+    result = subprocess.run(
+        ["defaults", "read", "-g", "AppleInterfaceStyle"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.stdout.strip() == "Dark"
+
+
+def main():
+    state["names"] = load_names()
+    state["saved_names"] = list(state["names"])
+    state["names_dirty"] = False
+
+    api = Api()
+    window = webview.create_window(
+        "Teams Transcript Translator",
+        url=str(UI_PATH / "index.html"),
+        js_api=api,
+        width=1280,
+        height=820,
+        min_size=(760, 520),
+        background_color="#1c1c1f" if system_prefers_dark() else "#f5f5f7",
+        text_select=True,
+    )
+    api._window = window
+    window.events.closing += api._on_closing
+    threading.Thread(target=api._dispatch_events, name="ui-events", daemon=True).start()
+    webview.start()
+    # Everything is saved by the closing handler. pywebview can leave threads waiting
+    # for a window that no longer exists, so do not wait for them.
+    os._exit(0)
 
 
 if __name__ == "__main__":
-    build_ui().mainloop()
+    main()

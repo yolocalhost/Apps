@@ -5,14 +5,13 @@ Simple local macOS application for OCR of an English or German Teams transcript 
 ## Setup
 
 ```bash
-brew install python-tk@3.14
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -r requirements.txt
 python3 app.py
 ```
 
-Run these commands from the repository directory.
+Run these commands from the repository directory. The window is a native macOS window built with [pywebview](https://pywebview.flowrl.com/); its interface lives in `ui/` (plain HTML, CSS, and JavaScript, no build step) and follows the system light or dark appearance.
 
 The model is loaded from:
 
@@ -24,37 +23,62 @@ Set `TEAMS_TRANSLATOR_MODEL_PATH` before starting the app to use a different mod
 
 ## Use
 
-1. Select `English` or `German`.
-2. Click `Select area` and drag over the transcript on the primary display.
-3. Click `Start`.
-4. The left panel shows OCR input and the right panel shows the Slovak translation.
-5. Click `Participants` to add or edit names, one participant per line, or click `Scan attendees` to import them from the meeting's attendee list (see below). While transcription runs, OCR uses the changes on the next scan and `Stop` saves them to `names.txt`; while stopped, `Apply` saves them immediately.
-6. When OCR is stopped, click `Learn words` to see the most frequent transcript words and their Slovak translations. This is available when the app opens, so you can choose an older saved session before starting a new scan. Common helper words, names, and words already marked as known are omitted.
-7. In `Session words`, choose `Aktuálna session` or an older saved transcript, select the input language, and click `Už viem` after selecting words you already know. The known-word list is stored locally in `known_words.txt` and is reused in future sessions. Completed vocabulary translations are cached in `vocabulary_translations.txt`, so refreshing the list does not translate the same word again.
-8. Click `Transcripts` to open the `transcripts` folder in Finder for quick navigation to saved sessions.
-9. Click `Edit text` to correct OCR mistakes in the left panel, then `Apply edits` to keep them.
+The sidebar has four sections: `Live`, `History`, `Vocabulary`, and `Participants`.
 
-After clicking `Stop`, the current transcript is saved automatically as two UTF-8 text files: one original and one Slovak translation. Each `Start` begins a new transcript: it clears the previous one and `Stop` writes a new file pair under `transcripts/YYYY/MM/DD/` with a time-based filename, so a later session never appends to or continues an earlier file. If the app is closed while OCR is running, the current transcript is saved then as well.
+### Live
+
+1. Choose `English` or `German` as the meeting language.
+2. Click `Select area` and drag over the Teams live transcript on the primary display. `Esc` or a right click cancels. A preview of the captured area appears, so you can check that it covers the transcript before you start; the toolbar button shows the area size and selects a different area later.
+3. Click `Start`. Speaker blocks appear with the original text on the left and the Slovak translation on the right. Lines still being translated show `Translating…`. The view follows new text; when you scroll up, a `Jump to latest` button brings you back.
+4. `Show` switches between `Both`, `Slovak` only, and `Original` only.
+5. Click `Stop` to save the transcript.
+
+After clicking `Stop`, the current transcript is saved automatically as two UTF-8 text files: one original and one Slovak translation. Each `Start` begins a new transcript: it clears the previous one and `Stop` writes a new file pair under `transcripts/YYYY/MM/DD/` with a time-based filename, so a later session never appends to or continues an earlier file. If the app is closed while OCR is running, the current transcript is saved then as well. If saving fails, the app shows the error and closes only when you close the window again.
+
+### History
+
+`History` lists saved transcripts grouped by day, newest first, with speakers, line count, and a `Notes` badge when meeting notes exist. Search by date or speaker. Select a transcript to read it `Side by side`, in `Slovak`, in the `Original`, or as `Meeting notes`. `Review words` opens it in `Vocabulary`, `Show in Finder` reveals the files, and `Open folder` opens the `transcripts` folder.
+
+### Vocabulary
+
+When transcription is stopped, `Vocabulary` shows the most frequent words of a session with Slovak translations. Choose `Current session` or a saved transcript and the word language. Common helper words, names, and words already marked as known are omitted. Translations appear as the model finishes them.
+
+Select the words you already know and click `Mark as known`; `Undo` in the notification restores them. The known-word list is stored locally in `known_words.txt` and is reused in future sessions. Completed vocabulary translations are cached in `vocabulary_translations.txt`, so reloading the list does not translate the same word again. While transcription runs, the list is paused so the model stays free for the live meeting.
+
+### Participants
+
+Edit names one per line and click `Save`; `Revert` discards unsaved changes. Lines starting with `#` are ignored and duplicates are removed. While transcription runs, OCR uses the changes on the next scan and `Stop` saves them to `names.txt`; while stopped, `Save` writes them immediately.
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+|----------|--------|
+| `⌘1` – `⌘4` | Live, History, Vocabulary, Participants |
+| `⌘↩` | Start or stop |
+| `⌘E` | Edit text, or apply edits while editing |
+| `Esc` | Cancel editing or area selection |
+| `⌘S` | Save participants |
+| `⌘F` | Search history |
 
 ### Editing the transcript
 
-`Edit text` makes the `OCR vstup` panel editable and pauses live refresh, so OCR updates no longer overwrite what you type. Correct the words that OCR misread and click `Apply edits`.
+`Edit text` turns the live transcript into an editor and pauses live refresh, so OCR updates no longer overwrite what you type. Correct the words that OCR misread and click `Apply edits`; `Cancel` asks before discarding changes.
 
-- The text is read back into phrases. A line that matches a participant name stays a speaker heading, so keep headings on their own line; phrase lines are rendered indented by two spaces and that indentation protects speaker-like text inside a sentence.
-- Unchanged lines keep their existing Slovak translation. Edited or newly typed lines are retranslated in the background and the panel updates when the model finishes.
-- Lines deleted in the panel disappear from the files. Text scanned while you were editing is appended after your corrections.
+- The text is read back into phrases. A line that matches a participant name stays a speaker heading, so keep headings on their own line; phrase lines are indented by two spaces and that indentation protects speaker-like text inside a sentence.
+- Unchanged lines keep their existing Slovak translation. Edited or newly typed lines are retranslated in the background and the view updates when the model finishes.
+- Lines deleted in the editor disappear from the files. Text scanned while you were editing is appended after your corrections.
 - Applying edits after `Stop` rewrites the same `_original.txt` and `_translation.txt` pair instead of creating a new one. Pressing `Stop` while editing applies the pending text first.
 - Meeting notes are generated from the corrected original when `Stop` saves a new file. Notes are not regenerated for edits applied after `Stop`; rerun `python3 meeting_notes.py --force <transcript>_original.txt` when you want them refreshed.
 
 ### Importing meeting attendees
 
-The `Participants` window can read attendees from the screen, so you do not have to type them:
+`Participants` can read attendees from the screen, so you do not have to type them:
 
-1. Open the meeting in Outlook or the Teams calendar and click `Tracking` to show the attendee list. Keep the `Participants` window beside it, not over it.
-2. Click `Scan attendees`. The first time, drag over the attendee list; `Attendee area` selects a different area later.
+1. Open the meeting in Outlook or the Teams calendar and click `Tracking` to show the attendee list. Keep this window beside it, not over it.
+2. Click `Scan attendees`. The first time, drag over the attendee list; `Change area` selects a different area later.
 3. Scroll the list and click `Scan attendees` again until the end of the list. Only new names are added.
 
-Names are added as displayed, including suffixes such as `6076 ED` or `BCR`, and are saved to `names.txt` immediately (after `Stop` while transcription runs). Only text directly above a `Required`, `Optional`, or `Sent on` line counts as an attendee, which skips the meeting description, headings, avatar initials, and e-mail addresses. Names already covered by an existing entry, for example `Plaskur Daniel 6076 ED` when `Plaskur Daniel` exists, are not duplicated. A row cut off at the bottom of the area is picked up after scrolling. OCR can drop diacritics such as `Ćorović` → `Corović`; fix those in the editor and click `Apply`.
+Names are added as displayed, including suffixes such as `6076 ED` or `BCR`, and are saved to `names.txt` immediately (after `Stop` while transcription runs). Only text directly above a `Required`, `Optional`, or `Sent on` line counts as an attendee, which skips the meeting description, headings, avatar initials, and e-mail addresses. Names already covered by an existing entry, for example `Plaskur Daniel 6076 ED` when `Plaskur Daniel` exists, are not duplicated. A row cut off at the bottom of the area is picked up after scrolling. OCR can drop diacritics such as `Ćorović` → `Corović`; fix those in the editor and click `Save`.
 
 The `English` and `German` input selector can be changed while OCR is running. The next screen scan uses the selected language.
 
