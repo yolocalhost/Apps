@@ -1,0 +1,439 @@
+{% extends "base.html" %}
+{% from "_files.html" import file_list with context %}
+{% block title %}Cleanup · Memory{% endblock %}
+{% block content %}
+  <p class="breadcrumb"><a href="/">← All memories</a></p>
+
+  <div class="page-head">
+    <h1>Cleanup</h1>
+    <p class="muted meta-line">
+      Memories that look duplicated, unused for {{ stale_days }}+ days, or time-sensitive.
+      Nothing is removed until you choose. Expired memories are deleted automatically.
+    </p>
+  </div>
+
+  <form class="filters compact" method="get" action="/cleanup">
+    <div class="field">
+      <label for="cleanup-scope">Scope</label>
+      <select id="cleanup-scope" name="scope">
+        <option value="">Any scope</option>
+        {% for item in facets.scopes %}
+          <option value="{{ item }}" {% if scope == item %}selected{% endif %}>{{ item }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="filters-actions">
+      <button class="button" type="submit" data-pending-label="Checking…">Check</button>
+    </div>
+  </form>
+
+  <details class="panel agent-panel">
+    <summary>Review with an agent</summary>
+    <p class="hint">
+      Only an agent with the repository open can tell if a memory is still true. Paste this into
+      Copilot Chat or Codex, or run the <code>memory_cleanup</code> MCP prompt.
+    </p>
+    <label class="visually-hidden" for="agent-prompt">Agent prompt</label>
+    <textarea id="agent-prompt" rows="9" readonly>{{ agent_prompt }}</textarea>
+    <div class="form-actions">
+      <button class="button primary" type="button" data-copy-target="agent-prompt" hidden>
+        Copy prompt
+      </button>
+      <span class="muted" role="status" aria-live="polite" data-copy-status></span>
+    </div>
+  </details>
+
+  <section class="panel agent-panel ai-panel" aria-labelledby="ai-heading">
+    <h2 id="ai-heading">Review with AI</h2>
+    {% if not ai_enabled %}
+      <p class="hint">
+        Let a model such as GLM or Qwen find duplicates written in different words,
+        contradictions, and noise. Set <code>MEMORY_LLM_URL</code>, <code>MEMORY_LLM_API_KEY</code>,
+        and <code>MEMORY_LLM_MODELS</code> in <code>.env</code>, then restart the server.
+      </p>
+    {% else %}
+      <p class="hint">
+        Sends the memories{% if scope %} in <code>{{ scope }}</code>{% endif %} to
+        <code>{{ ai_models }}</code> and lists its suggestions below. Nothing changes until you
+        apply one.
+      </p>
+      <p class="hint">
+        “Check contradictions” compares each memory with its closest neighbours and lists pairs
+        that disagree. Pairs you already resolved are skipped until one of them changes.
+      </p>
+      {% set checking = ai_job.task == 'contradictions' %}
+      {% if ai_job.running %}
+        <p class="ai-status" role="status" data-ai-running data-ai-scope="{{ scope }}">
+          {% if checking %}
+            Checking for contradictions{% if ai_job.scope %} in <code>{{ ai_job.scope }}</code>{% endif %}:
+            <span data-ai-progress>{% if ai_job.count %}{{ ai_job.done or 0 }} of {{ ai_job.count }} memories done{% else %}preparing{% endif %}</span>,
+          {% else %}
+            Reviewing {{ ai_job.count }} memories{% if ai_job.scope %} in <code>{{ ai_job.scope }}</code>{% endif %},
+          {% endif %}
+          started {{ ai_job.started_at | humanize }}. This page updates when it finishes.
+        </p>
+      {% elif ai_job.error %}
+        <p class="alert" role="alert">The {{ 'contradiction check' if checking else 'AI review' }} failed: {{ ai_job.error }}</p>
+      {% elif ai_job.finished_at %}
+        <p class="ai-status" role="status">
+          Last {{ 'contradiction check' if checking else 'review' }} {{ ai_job.finished_at | humanize }}{% if ai_job.scope %} of <code>{{ ai_job.scope }}</code>{% endif %}:
+          {% if checking %}
+            {{ ai_job.found }} contradiction{{ '' if ai_job.found == 1 else 's' }}.
+            {% if ai_job.failed %}{{ ai_job.failed }} memor{{ 'y' if ai_job.failed == 1 else 'ies' }} could not be checked; run it again to retry.{% endif %}
+          {% else %}
+            {{ ai_job.found }} suggestion{{ '' if ai_job.found == 1 else 's' }}.
+            {% if ai_job.failed %}{{ ai_job.failed }} batch{{ '' if ai_job.failed == 1 else 'es' }} failed; run it again to retry.{% endif %}
+          {% endif %}
+        </p>
+      {% endif %}
+      <form method="post" action="/cleanup/ai" class="form-actions">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <input type="hidden" name="scope" value="{{ scope }}" />
+        <button
+          class="button primary"
+          type="submit"
+          data-pending-label="Starting…"
+          {% if ai_job.running %}disabled{% endif %}
+        >
+          {% if ai_job.running and not checking %}Reviewing…{% elif ai_job.error and not checking %}Try again{% else %}Analyze with AI{% endif %}
+        </button>
+        <button
+          class="button"
+          type="submit"
+          formaction="/cleanup/contradictions"
+          data-pending-label="Starting…"
+          {% if ai_job.running %}disabled{% endif %}
+        >
+          {% if ai_job.running and checking %}Checking…{% else %}Check contradictions{% endif %}
+        </button>
+      </form>
+    {% endif %}
+  </section>
+
+  {% if suggestions %}
+    {% set labels = {"merge": "Duplicates", "conflict": "Contradiction", "delete": "Low value", "rewrite": "Rewrite"} %}
+    {% set apply_labels = {"merge": "Merge", "delete": "Delete", "rewrite": "Use new text"} %}
+    <section class="cleanup-section" aria-labelledby="suggestions-heading">
+      <h2 id="suggestions-heading">
+        AI suggestions
+        <span class="count">{{ suggestions | length }}</span>
+      </h2>
+      <p class="hint">The model can be wrong. Open a memory if you are not sure.</p>
+      {% set n_delete = suggestions | selectattr('action', 'equalto', 'delete') | list | length %}
+      {% set n_merge = suggestions | selectattr('action', 'equalto', 'merge') | list | length %}
+      {% set n_rewrite = suggestions | selectattr('action', 'equalto', 'rewrite') | list | length %}
+      {% set n_conflict = suggestions | selectattr('action', 'equalto', 'conflict') | list | length %}
+      {% if n_delete + n_merge + n_rewrite %}
+        {% set plan = [] %}
+        {% if n_delete %}{% set _ = plan.append('delete ' ~ n_delete ~ ' low-value') %}{% endif %}
+        {% if n_merge %}{% set _ = plan.append('merge ' ~ n_merge ~ ' duplicate group' ~ ('' if n_merge == 1 else 's')) %}{% endif %}
+        {% if n_rewrite %}{% set _ = plan.append('rewrite ' ~ n_rewrite) %}{% endif %}
+        <form class="form-actions apply-all" method="post" action="/cleanup/ai/apply-all">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <input type="hidden" name="scope" value="{{ scope }}" />
+          <button
+            class="button danger"
+            type="submit"
+            data-pending-label="Applying…"
+            data-confirm="Apply {{ n_delete + n_merge + n_rewrite }} suggestions: {{ plan | join(', ') }}? Deleted memories can be restored from Recently deleted.{% if n_conflict %} {{ n_conflict }} contradiction{{ '' if n_conflict == 1 else 's' }} will be left for you.{% endif %}"
+          >
+            Apply all suggestions
+          </button>
+          <p class="hint">
+            Will {{ plan | join(', ') }}.
+            {% if n_conflict %}Contradictions are skipped; pick which side to keep yourself.{% endif %}
+          </p>
+        </form>
+      {% endif %}
+      <ul class="memory-list">
+        {% for item in suggestions %}
+          {% set subject = item.memories[0].title %}
+          <li class="memory-row suggestion">
+            <div class="memory-main">
+              <p class="suggestion-head">
+                <span class="chip{% if item.action in ('delete', 'conflict') %} warn{% endif %}">{{ labels[item.action] }}</span>
+                <code>{{ item.scope }}</code>
+                {% if item.origin == 'contradictions' %}<span class="muted">· from the contradiction check</span>{% endif %}
+              </p>
+              <p class="suggestion-reason">{{ item.reason }}</p>
+              <ul class="suggestion-memories">
+                {% for memory in item.memories %}
+                  <li>
+                    <a class="memory-title" href="/memories/{{ memory.id }}">{{ memory.title }}</a>
+                    {% if item.action == 'merge' and memory.id == item.keep_id %}
+                      <span class="chip small">kept</span>
+                    {% elif item.action == 'conflict' and memory.id == item.keep_id %}
+                      <span class="chip small">looks current</span>
+                    {% endif %}
+                    <p class="memory-snippet">{{ memory.content[:300] }}</p>
+                    <p class="hint">{{ memory.kind }} · updated {{ memory.updated_at | humanize }} · used {{ memory.use_count }}×</p>
+                    {{ file_list(memory.scope, memory.files) }}
+                    {% if item.action == 'conflict' %}
+                      <form method="post" action="/cleanup/ai/{{ item.id }}/apply" class="form-actions">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                        <input type="hidden" name="scope" value="{{ scope }}" />
+                        <button
+                          class="button{% if memory.id == item.keep_id %} primary{% endif %}"
+                          type="submit"
+                          name="keep"
+                          value="{{ memory.id }}"
+                          data-pending-label="Saving…"
+                          aria-label="Keep “{{ memory.title }}” as current and mark the other as replaced"
+                        >
+                          Keep this as current
+                        </button>
+                        <button
+                          class="button danger"
+                          type="submit"
+                          name="one"
+                          value="{{ memory.id }}"
+                          formaction="/cleanup/delete"
+                          aria-label="Delete “{{ memory.title }}”"
+                          data-confirm="Delete “{{ memory.title }}”? You can restore it from Recently deleted."
+                        >
+                          Delete this one
+                        </button>
+                      </form>
+                    {% endif %}
+                  </li>
+                {% endfor %}
+              </ul>
+              {% if item.content %}
+                <p class="hint">{{ 'New text' if item.action == 'rewrite' else 'Merged text for the kept memory' }}</p>
+                <blockquote class="suggested-text">{{ item.content }}</blockquote>
+              {% endif %}
+            </div>
+            <form class="form-actions row-actions" method="post" action="/cleanup/ai/{{ item.id }}/apply">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <input type="hidden" name="scope" value="{{ scope }}" />
+              {% if item.action != 'conflict' %}
+                <button
+                  class="button{% if item.action in ('delete', 'merge') %} danger{% else %} primary{% endif %}"
+                  type="submit"
+                  data-pending-label="Applying…"
+                  aria-label="{{ apply_labels[item.action] }}: “{{ subject }}”"
+                  {% if item.action == 'delete' %}data-confirm="Delete “{{ subject }}”? You can restore it from Recently deleted."{% endif %}
+                  {% if item.action == 'merge' %}data-confirm="Keep one memory and delete the other {{ item.memories | length - 1 }}? You can restore them from Recently deleted."{% endif %}
+                >
+                  {{ apply_labels[item.action] }}
+                </button>
+              {% endif %}
+              <button
+                class="button ghost"
+                type="submit"
+                formaction="/cleanup/ai/{{ item.id }}/dismiss"
+                aria-label="Dismiss suggestion for “{{ subject }}”"
+              >
+                Dismiss
+              </button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+
+  {% set nothing = not candidates.duplicates and not candidates.review and not suggestions %}
+  {% if nothing %}
+    <div class="empty">
+      <h2>Nothing needs attention</h2>
+      <p>No duplicates and nothing stale{% if scope %} in <code>{{ scope }}</code>{% endif %}.</p>
+      <a class="button" href="/">Back to all memories</a>
+    </div>
+  {% endif %}
+
+  {% if candidates.duplicates %}
+    <section class="cleanup-section" aria-labelledby="duplicates-heading">
+      <h2 id="duplicates-heading">
+        Possible duplicates
+        <span class="count">{{ candidates.duplicates_total }}</span>
+      </h2>
+      <p class="hint">Pick the memory to keep. Merging deletes the others (restorable for a while) and keeps all their tags.</p>
+      <ul class="memory-list">
+        {% for group in candidates.duplicates %}
+          {% set group_index = loop.index %}
+          <li class="memory-row cluster">
+            <form method="post" action="/cleanup/merge">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <input type="hidden" name="scope" value="{{ scope }}" />
+              <fieldset>
+                <legend>
+                  {{ group.memories | length }} similar memories ·
+                  {{ (group.similarity * 100) | round | int }} % overlap ·
+                  <code>{{ group.memories[0].scope }}</code>
+                </legend>
+                {% for memory in group.memories %}
+                  <input type="hidden" name="ids" value="{{ memory.id }}" />
+                  <div class="cluster-option">
+                    <input
+                      type="radio"
+                      id="keep-{{ group_index }}-{{ loop.index }}"
+                      name="keep"
+                      value="{{ memory.id }}"
+                      {% if loop.first %}checked{% endif %}
+                    />
+                    <div class="memory-main">
+                      <label class="memory-title" for="keep-{{ group_index }}-{{ loop.index }}">
+                        Keep “{{ memory.title }}”
+                      </label>
+                      <p class="memory-snippet">{{ memory.content[:300] }}</p>
+                      <p class="hint">
+                        {{ memory.kind }} · updated {{ memory.updated_at | humanize }} ·
+                        used {{ memory.use_count }}× · source {{ memory.source }} ·
+                        <a href="/memories/{{ memory.id }}">Open</a>
+                      </p>
+                      {{ file_list(memory.scope, memory.files) }}
+                    </div>
+                  </div>
+                {% endfor %}
+              </fieldset>
+              <div class="form-actions">
+                <button
+                  class="button danger"
+                  type="submit"
+                  data-pending-label="Merging…"
+                  data-confirm="Keep the selected memory and delete the other {{ group.memories | length - 1 }}? You can restore them from Recently deleted."
+                >
+                  Merge into selected
+                </button>
+                <button
+                  class="button ghost"
+                  type="submit"
+                  formaction="/cleanup/keep"
+                  data-pending-label="Saving…"
+                >
+                  Not duplicates, keep all
+                </button>
+              </div>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+      {% if candidates.duplicates_total > candidates.duplicates | length %}
+        <p class="hint">Showing {{ candidates.duplicates | length }} of {{ candidates.duplicates_total }}. Resolve these to see more.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+
+  {% if candidates.review %}
+    <section class="cleanup-section" aria-labelledby="review-heading">
+      <h2 id="review-heading">
+        Needs review
+        <span class="count">{{ candidates.review_total }}</span>
+      </h2>
+      <p class="hint">“Keep” confirms a memory is still correct and hides it for {{ stale_days }} days.</p>
+      <form method="post" action="/cleanup/keep" id="review-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <input type="hidden" name="scope" value="{{ scope }}" />
+        <div class="bulk-bar">
+          <label class="select-all" hidden>
+            <input type="checkbox" data-select-all="review-form" />
+            Select all
+          </label>
+          <button class="button" type="submit" data-pending-label="Saving…">Keep selected</button>
+          <button
+            class="button danger"
+            type="submit"
+            formaction="/cleanup/delete"
+            data-pending-label="Deleting…"
+            data-confirm="Delete the selected memories? You can restore them from Recently deleted."
+          >
+            Delete selected
+          </button>
+        </div>
+        <ul class="memory-list">
+          {% for item in candidates.review %}
+            {% set memory = item.memory %}
+            <li class="memory-row review-row">
+              <div class="memory-main review-main">
+                <input
+                  type="checkbox"
+                  name="ids"
+                  value="{{ memory.id }}"
+                  id="pick-{{ loop.index }}"
+                  aria-label="Select “{{ memory.title }}”"
+                />
+                <div class="memory-main">
+                  <h3 class="memory-title">
+                    <a href="/memories/{{ memory.id }}">{{ memory.title }}</a>
+                  </h3>
+                  <ul class="tag-list" aria-label="Why it is listed">
+                    {% for reason in item.reasons %}<li class="chip small warn">{{ reason }}</li>{% endfor %}
+                  </ul>
+                  <p class="memory-snippet">{{ memory.content[:300] }}</p>
+                  {{ file_list(memory.scope, memory.files) }}
+                </div>
+              </div>
+              <dl class="memory-meta">
+                <div><dt>Kind</dt><dd><span class="chip">{{ memory.kind }}</span></dd></div>
+                <div><dt>Scope</dt><dd><code>{{ memory.scope }}</code></dd></div>
+                <div><dt>Updated</dt><dd>{{ memory.updated_at | humanize }}</dd></div>
+                <div><dt>Last used</dt><dd>{{ memory.last_used_at | humanize }}</dd></div>
+              </dl>
+              <div class="form-actions row-actions">
+                <button
+                  class="button"
+                  type="submit"
+                  name="one"
+                  value="{{ memory.id }}"
+                  aria-label="Keep “{{ memory.title }}”"
+                >
+                  Keep
+                </button>
+                <a class="button ghost" href="/memories/{{ memory.id }}" aria-label="Edit “{{ memory.title }}”">Edit</a>
+                <button
+                  class="button danger"
+                  type="submit"
+                  name="one"
+                  value="{{ memory.id }}"
+                  formaction="/cleanup/delete"
+                  aria-label="Delete “{{ memory.title }}”"
+                  data-confirm="Delete “{{ memory.title }}”? You can restore it from Recently deleted."
+                >
+                  Delete
+                </button>
+              </div>
+            </li>
+          {% endfor %}
+        </ul>
+      </form>
+      {% if candidates.review_total > candidates.review | length %}
+        <p class="hint">Showing the {{ candidates.review | length }} oldest of {{ candidates.review_total }}.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+
+  {% if deleted %}
+    <section class="cleanup-section" aria-labelledby="deleted-heading">
+      <h2 id="deleted-heading">
+        Recently deleted
+        <span class="count">{{ deleted | length }}</span>
+      </h2>
+      <p class="hint">Deleted and merged-away memories are kept for {{ history_days }} days. Restoring brings back the last version.</p>
+      <ul class="memory-list">
+        {% for item in deleted %}
+          <li class="memory-row deleted-row">
+            <div class="memory-main">
+              <p class="memory-title">{{ item.title }}</p>
+              <p class="hint"><code>{{ item.scope }}</code> · deleted {{ item.deleted_at | humanize }}</p>
+            </div>
+            <form method="post" action="/cleanup/restore" class="form-actions">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <input type="hidden" name="scope" value="{{ scope }}" />
+              <input type="hidden" name="memory_id" value="{{ item.memory_id }}" />
+              <input type="hidden" name="revision" value="{{ item.revision }}" />
+              <button
+                class="button"
+                type="submit"
+                data-pending-label="Restoring…"
+                aria-label="Restore “{{ item.title }}”"
+              >
+                Restore
+              </button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+{% endblock %}

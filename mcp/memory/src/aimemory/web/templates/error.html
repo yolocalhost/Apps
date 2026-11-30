@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · Memory{% endblock %}
+{% block content %}
+  <section class="panel narrow">
+    <p class="muted">Error {{ code }}</p>
+    <h1>{{ title }}</h1>
+    <p>{{ message }}</p>
+    <p><a class="button" href="/">Back to all memories</a></p>
+  </section>
+{% endblock %}

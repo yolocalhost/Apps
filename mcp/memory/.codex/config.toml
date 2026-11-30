@@ -1,0 +1,7 @@
+# Project-scoped MCP configuration for Codex.
+# Codex only reads this file in projects you have marked as trusted.
+[mcp_servers.memory]
+url = "http://127.0.0.1:8765/mcp"
+bearer_token_env_var = "MEMORY_TOKEN"
+startup_timeout_sec = 20
+tool_timeout_sec = 60

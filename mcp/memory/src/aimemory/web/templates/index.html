@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% from "_files.html" import file_list with context %}
+{% block title %}Memories · Memory{% endblock %}
+{% block content %}
+  <div class="page-head">
+    <h1>Memories</h1>
+    <div class="form-actions">
+      <a class="button" href="/cleanup">Clean up</a>
+      <a class="button primary" href="/memories/new">New memory</a>
+    </div>
+  </div>
+
+  <form class="filters" method="get" action="/" role="search">
+    <div class="field grow">
+      <label for="q">Search</label>
+      <input
+        id="q"
+        name="q"
+        type="search"
+        value="{{ q }}"
+        placeholder="Search titles, content, and tags"
+        autocomplete="off"
+        spellcheck="false"
+      />
+    </div>
+    <div class="field">
+      <label for="scope">Scope</label>
+      <select id="scope" name="scope">
+        <option value="">Any scope</option>
+        {% for item in facets.scopes %}
+          <option value="{{ item }}" {% if scope == item %}selected{% endif %}>{{ item }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="kind">Kind</label>
+      <select id="kind" name="kind">
+        <option value="">Any kind</option>
+        {% for item in kinds %}
+          <option value="{{ item }}" {% if kind == item %}selected{% endif %}>{{ item }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="tag">Tag</label>
+      <select id="tag" name="tag">
+        <option value="">Any tag</option>
+        {% for item in facets.tags %}
+          <option value="{{ item }}" {% if tag == item %}selected{% endif %}>{{ item }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="sort">Sort</label>
+      <select id="sort" name="sort">
+        <option value="updated" {% if sort == "updated" %}selected{% endif %}>Last updated</option>
+        <option value="created" {% if sort == "created" %}selected{% endif %}>Created</option>
+        <option value="title" {% if sort == "title" %}selected{% endif %}>Title</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="show">Show</label>
+      <select id="show" name="show">
+        <option value="" {% if not show %}selected{% endif %}>Current only</option>
+        <option value="all" {% if show == "all" %}selected{% endif %}>Include replaced</option>
+      </select>
+    </div>
+    <input type="hidden" name="direction" value="{{ direction }}" />
+    {% if file %}<input type="hidden" name="file" value="{{ file }}" />{% endif %}
+    <div class="filters-actions">
+      <button class="button" type="submit" data-pending-label="Searching…">Apply</button>
+      {% if has_filters %}<a class="button ghost" href="/">Clear</a>{% endif %}
+    </div>
+  </form>
+
+  <p class="result-count" role="status">
+    {% if result.total %}
+      {{ result.total }} memor{{ "y" if result.total == 1 else "ies" }}{% if q %} matching “{{ q }}”{% endif %}{% if file %} about <code>{{ file }}</code>{% endif %}
+    {% elif has_filters %}
+      No memories match these filters.
+    {% else %}
+      Nothing saved yet.
+    {% endif %}
+    {% if result.total and result.matched == "any" %}
+      <br /><span class="muted">No memory contains every word, so these contain some of them.</span>
+    {% endif %}
+  </p>
+
+  {% if result.results %}
+    <ul class="memory-list">
+      {% for item in result.results %}
+        <li class="memory-row">
+          <div class="memory-main">
+            <h2 class="memory-title">
+              <a href="/memories/{{ item.id }}">{{ item.title }}</a>
+              {% if item.superseded_by %}<span class="chip small warn">replaced</span>{% endif %}
+            </h2>
+            <p class="memory-snippet">{{ item.snippet | highlight }}</p>
+          </div>
+          <dl class="memory-meta">
+            <div><dt>Kind</dt><dd><span class="chip">{{ item.kind }}</span></dd></div>
+            <div><dt>Scope</dt><dd><code>{{ item.scope }}</code></dd></div>
+            <div><dt>Updated</dt><dd>{{ item.updated_at | humanize }}</dd></div>
+            <div><dt>Source</dt><dd>{{ item.source }}</dd></div>
+          </dl>
+          {% if item.tags %}
+            <ul class="tag-list" aria-label="Tags">
+              {% for item_tag in item.tags %}<li class="chip small">{{ item_tag }}</li>{% endfor %}
+            </ul>
+          {% endif %}
+          {{ file_list(item.scope, item.files) }}
+        </li>
+      {% endfor %}
+    </ul>
+
+    <nav class="pagination" aria-label="Pagination">
+      {% if prev_url %}<a class="button ghost" href="{{ prev_url }}">Previous</a>{% endif %}
+      <span class="muted">Page {{ result.page }} of {{ result.pages }}</span>
+      {% if next_url %}<a class="button ghost" href="{{ next_url }}">Next</a>{% endif %}
+    </nav>
+  {% else %}
+    <div class="empty">
+      {% if has_filters %}
+        <h2>No matches</h2>
+        <p>Try fewer words, another scope, “Include replaced”, or clear the filters.</p>
+        <a class="button" href="/">Clear filters</a>
+      {% else %}
+        <h2>Nothing saved yet</h2>
+        <p>Your agents store memories here through MCP. You can also add one yourself.</p>
+        <a class="button primary" href="/memories/new">Add the first memory</a>
+      {% endif %}
+    </div>
+  {% endif %}
+{% endblock %}

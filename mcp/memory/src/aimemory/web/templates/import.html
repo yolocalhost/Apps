@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block title %}Import · Memory{% endblock %}
+{% block content %}
+  <p class="breadcrumb"><a href="/">← All memories</a></p>
+
+  <div class="page-head">
+    <h1>Import</h1>
+    <p class="muted meta-line">
+      Turn Teams chats, meetings, and Outlook mail into memories with an assistant that can read
+      them, such as Microsoft 365 Copilot. You check every memory before it is saved.
+    </p>
+  </div>
+
+  {% if error %}
+    <p class="alert" role="alert">{{ error }}</p>
+  {% endif %}
+
+  {% if items is none %}
+    <details class="panel agent-panel" open>
+      <summary>1. Copy the prompt</summary>
+      <p class="hint">
+        Paste it into the assistant. Change the period and focus at the top if you want.
+      </p>
+      <textarea id="import-prompt" rows="12" readonly aria-label="Prompt for the assistant">{{ prompt }}</textarea>
+      <div class="form-actions">
+        <button class="button primary" type="button" data-copy-target="import-prompt" hidden>
+          Copy prompt
+        </button>
+        <span class="muted" role="status" aria-live="polite" data-copy-status></span>
+      </div>
+    </details>
+
+    <form
+      class="stack panel import-form"
+      method="post"
+      action="/import/preview"
+      enctype="multipart/form-data"
+    >
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <h2>2. Paste the answer</h2>
+      <div class="field">
+        <label for="import-text">JSON from the assistant</label>
+        <textarea
+          id="import-text"
+          name="text"
+          rows="10"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder='[{"title": "…", "content": "…", "kind": "decision", "tags": "teams"}]'
+          aria-describedby="import-text-hint"
+          {% if error %}aria-invalid="true"{% endif %}
+        >{{ text }}</textarea>
+        <p class="hint" id="import-text-hint">
+          The whole answer is fine; the JSON inside the code block is used. Up to 200 memories.
+        </p>
+      </div>
+      <div class="field-row">
+        <div class="field grow">
+          <label for="import-file">Or choose a .json file</label>
+          <input id="import-file" name="upload" type="file" accept=".json,.jsonl,application/json,text/plain" />
+        </div>
+        <div class="field">
+          <label for="import-scope">Default scope</label>
+          <input
+            id="import-scope"
+            name="scope"
+            type="text"
+            maxlength="80"
+            value="{{ scope }}"
+            aria-describedby="import-scope-hint"
+          />
+          <p class="hint" id="import-scope-hint">Used when a memory has no scope.</p>
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="button primary" type="submit" data-pending-label="Checking…">Preview</button>
+      </div>
+    </form>
+  {% else %}
+    {% set labels = {"new": "New", "exists": "Already saved", "similar": "Similar exists", "conflict": "Contradicts a saved memory", "repeat": "Repeated in this import", "invalid": "Invalid"} %}
+    {% set n_new = items | selectattr('status', 'equalto', 'new') | list | length %}
+    {% set n_similar = items | selectattr('status', 'equalto', 'similar') | list | length %}
+    {% set n_conflict = items | selectattr('status', 'equalto', 'conflict') | list | length %}
+    {% set n_pickable = n_new + n_similar + n_conflict %}
+    <section class="cleanup-section" aria-labelledby="preview-heading">
+      <h2 id="preview-heading">
+        Preview
+        <span class="count">{{ items | length }}</span>
+      </h2>
+      {% if not items %}
+        <div class="empty">
+          <h2>Nothing to import</h2>
+          <p>The assistant returned an empty list. Try a longer period or another focus.</p>
+          <a class="button" href="/import?{{ {'scope': scope} | urlencode }}">Start over</a>
+        </div>
+      {% else %}
+        <p class="hint">
+          {% if not n_pickable %}Nothing new to import: every memory is already saved, repeated, or invalid.{% else %}
+          {{ n_new }} new{% if n_similar %}, {{ n_similar }} similar to a saved memory{% endif %}{% if n_conflict %}, {{ n_conflict }} contradicting a saved memory{% endif %}.
+          {% if n_similar or n_conflict %}Those are unchecked; open the match before importing.{% endif %}
+          {% if not ai_check %}Without AI, only near-identical wording is detected.{% endif %}
+          Imported memories get source “import”.{% endif %}
+        </p>
+        <form method="post" action="/import" id="import-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <input type="hidden" name="scope" value="{{ scope }}" />
+          <input type="hidden" name="text" value="{{ text }}" />
+          <div class="bulk-bar">
+            {% if n_pickable %}
+              <label class="select-all" hidden>
+                <input type="checkbox" data-select-all="import-form" />
+                Select all
+              </label>
+              <button class="button primary" type="submit" data-pending-label="Importing…">Import selected</button>
+            {% endif %}
+            <a class="button ghost" href="/import?{{ {'scope': scope} | urlencode }}">Start over</a>
+          </div>
+          <ul class="memory-list">
+            {% for item in items %}
+              {% set request_ = item.request %}
+              {% set title = (request_.title if request_ and request_.title else (request_.content[:80] if request_ else 'Item ' ~ (item.index + 1))) %}
+              <li class="memory-row review-row">
+                <div class="memory-main review-main">
+                  <input
+                    type="checkbox"
+                    name="{{ 'ids' if item.status in ('new', 'similar', 'conflict') else 'skip' }}"
+                    value="{{ item.index }}"
+                    id="pick-{{ item.index }}"
+                    aria-label="Import “{{ title }}”"
+                    {% if item.status == 'new' %}checked{% endif %}
+                    {% if item.status not in ('new', 'similar', 'conflict') %}disabled{% endif %}
+                  />
+                  <div class="memory-main">
+                    <h3 class="memory-title"><label for="pick-{{ item.index }}">{{ title }}</label></h3>
+                    <ul class="tag-list" aria-label="Status">
+                      <li class="chip small{% if item.status != 'new' %} warn{% endif %}">{{ labels[item.status] }}</li>
+                    </ul>
+                    {% if item.error %}<p class="hint">{{ item.error }}</p>{% endif %}
+                    {% for match in item.matches %}
+                      <p class="hint">
+                        {{ {'exists': 'Same as', 'conflict': 'Disagrees with'}.get(item.status, 'Like') }}
+                        <a href="/memories/{{ match.id }}" target="_blank" rel="noopener">“{{ match.title }}”</a>
+                        ({{ match.updated_at | humanize }}){% if item.reasons.get(match.id) %}: {{ item.reasons[match.id] }}{% endif %}
+                      </p>
+                    {% endfor %}
+                    {% if item.status == 'conflict' and item.matches %}
+                      <label class="check-option">
+                        <input
+                          type="checkbox"
+                          name="replace"
+                          value="{{ item.index }}:{{ item.matches | map(attribute='id') | join(',') }}"
+                          checked
+                        />
+                        If imported, mark the saved memor{{ 'y' if item.matches | length == 1 else 'ies' }} as replaced by this one
+                      </label>
+                    {% endif %}
+                    {% if request_ %}<p class="memory-snippet import-content">{{ request_.content }}</p>{% endif %}
+                  </div>
+                </div>
+                {% if request_ %}
+                  <dl class="memory-meta">
+                    <div><dt>Kind</dt><dd><span class="chip">{{ request_.kind }}</span></dd></div>
+                    <div><dt>Scope</dt><dd><code>{{ request_.scope }}</code></dd></div>
+                    <div><dt>Tags</dt><dd>{{ request_.tags or '—' }}</dd></div>
+                    <div><dt>Expires</dt><dd>{% if request_.ttl_days %}in {{ request_.ttl_days }} d{% elif request_.ttl_days == 0 %}never{% elif request_.kind == 'note' %}in 30 d{% else %}never{% endif %}</dd></div>
+                  </dl>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+          {% if n_pickable %}
+            <div class="form-actions">
+              <button class="button primary" type="submit" data-pending-label="Importing…">Import selected</button>
+            </div>
+          {% endif %}
+        </form>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,37 @@
+services:
+  memory:
+    build: .
+    image: aimemory:local
+    container_name: aimemory
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MEMORY_DB_PATH: /data/memory.db
+      MEMORY_BIND_HOST: 0.0.0.0
+      MEMORY_PORT: "8765"
+    ports:
+      - "127.0.0.1:${MEMORY_HOST_PORT:-8765}:8765"
+    volumes:
+      - memory-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=4).status == 200 else 1)
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+
+volumes:
+  memory-data:
+    name: aimemory-data

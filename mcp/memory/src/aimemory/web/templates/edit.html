@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% from "_files.html" import file_list with context %}
+{% block title %}{{ "New memory" if is_new else memory.title }} · Memory{% endblock %}
+{% block content %}
+  <p class="breadcrumb"><a href="/">← All memories</a></p>
+
+  <div class="page-head">
+    <h1>{{ "New memory" if is_new else "Edit memory" }}</h1>
+    {% if not is_new %}
+      <p class="muted meta-line">
+        Created {{ memory.created_at | humanize }} · updated {{ memory.updated_at | humanize }} ·
+        revision {{ memory.revision }} · source {{ memory.source }} ·
+        used {{ memory.use_count }}×{% if memory.last_used_at %}, last {{ memory.last_used_at | humanize }}{% endif %}
+        {%- if memory.reviewed_at %} · reviewed {{ memory.reviewed_at | humanize }}{% endif %}
+        {%- if memory.expires_at %} · expires {{ memory.expires_at.strftime("%Y-%m-%d") }}{% endif %}
+      </p>
+    {% endif %}
+  </div>
+
+  {% if error %}
+    <p class="alert" role="alert">{{ error }}</p>
+  {% endif %}
+
+  {% if not is_new and memory.superseded_by %}
+    <p class="notice" role="note">
+      This memory is outdated.
+      {% if successor %}
+        It was replaced by <a href="/memories/{{ successor.id }}">“{{ successor.title }}”</a>.
+      {% else %}
+        The memory that replaced it (<code>{{ memory.superseded_by }}</code>) no longer exists; clear “Replaced by” to make this one current again.
+      {% endif %}
+      Agents skip it in search unless they ask for replaced memories.
+    </p>
+  {% endif %}
+
+  <form
+    method="post"
+    action="{{ '/memories' if is_new else '/memories/' ~ memory.id }}"
+    class="stack panel"
+    id="memory-form"
+  >
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+    {% if not is_new %}<input type="hidden" name="revision" value="{{ memory.revision }}" />{% endif %}
+
+    <div class="field">
+      <label for="title">Title</label>
+      <input id="title" name="title" type="text" maxlength="200" value="{{ form.title or '' }}" />
+      <p class="hint">Optional. Derived from the first line when left empty.</p>
+    </div>
+
+    <div class="field">
+      <label for="content">Content</label>
+      <textarea id="content" name="content" rows="10" required>{{ form.content or '' }}</textarea>
+      <p class="hint">Markdown is stored verbatim and escaped when displayed.</p>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="kind">Kind</label>
+        <select id="kind" name="kind">
+          {% for item in kinds %}
+            <option value="{{ item }}" {% if form.kind == item %}selected{% endif %}>{{ item }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="scope">Scope</label>
+        <input id="scope" name="scope" type="text" maxlength="80" value="{{ form.scope or 'default' }}" />
+      </div>
+      <div class="field grow">
+        <label for="tags">Tags</label>
+        <input id="tags" name="tags" type="text" value="{{ form.tags or '' }}" placeholder="comma,separated" />
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="files">Files</label>
+      <textarea
+        id="files"
+        name="files"
+        rows="3"
+        spellcheck="false"
+        autocomplete="off"
+        placeholder="src/app.py"
+        aria-describedby="files-hint"
+      >{{ form.files or '' }}</textarea>
+      <p class="hint" id="files-hint">Optional. Paths this memory is about, one per line, relative to the repository. Up to 10.</p>
+      {% if not is_new %}{{ file_list(memory.scope, memory.files) }}{% endif %}
+    </div>
+
+    {% if not is_new %}
+      <div class="field">
+        <label for="superseded_by">Replaced by</label>
+        <input
+          id="superseded_by"
+          name="superseded_by"
+          type="text"
+          maxlength="200"
+          spellcheck="false"
+          autocomplete="off"
+          value="{{ form.superseded_by or '' }}"
+          placeholder="Memory id or link"
+          aria-describedby="superseded-hint"
+        />
+        <p class="hint" id="superseded-hint">
+          Optional. When this memory is outdated, paste the id or link of the memory that is now correct.
+          Leave empty if this one is current.
+        </p>
+      </div>
+    {% endif %}
+
+    <div class="form-actions">
+      <button class="button primary" type="submit" data-pending-label="Saving…">
+        {{ "Save memory" if is_new else "Save changes" }}
+      </button>
+      <a class="button ghost" href="{{ '/' if is_new else '/memories/' ~ memory.id }}">Cancel</a>
+      {% if not is_new %}
+        <button
+          class="button danger"
+          type="button"
+          data-confirm-delete
+          data-delete-action="/memories/{{ memory.id }}/delete"
+          aria-label="Delete memory “{{ memory.title }}”"
+        >
+          Delete
+        </button>
+      {% endif %}
+    </div>
+  </form>
+
+  {% if not is_new and replaces %}
+    <section class="cleanup-section" aria-labelledby="replaces-heading">
+      <h2 id="replaces-heading">Replaces <span class="count">{{ replaces | length }}</span></h2>
+      <ul class="plain-list">
+        {% for old in replaces %}
+          <li><a href="/memories/{{ old.id }}">“{{ old.title }}”</a> <span class="muted">· updated {{ old.updated_at | humanize }}</span></li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+
+  {% if not is_new %}
+    <section class="cleanup-section" aria-labelledby="history-heading">
+      <h2 id="history-heading">History <span class="count">{{ history | length }}</span></h2>
+      {% if not history %}
+        <p class="hint">No earlier versions. A copy is saved each time the memory is changed, merged, or deleted.</p>
+      {% else %}
+        <ol class="history-list">
+          {% for old in history %}
+            <li>
+              <details>
+                <summary>
+                  Revision {{ old.revision }}
+                  <span class="muted">· {{ {"update": "before an edit", "merge": "before a merge", "delete": "before deletion", "restore": "before a restore"}[old.change] }} · {{ old.changed_at | humanize }}</span>
+                </summary>
+                <div class="history-body">
+                  <p class="memory-title">{{ old.title }}</p>
+                  <pre class="history-content">{{ old.content }}</pre>
+                  <p class="hint">
+                    {{ old.kind }} · scope <code>{{ old.scope }}</code>
+                    {%- if old.tags %} · tags {{ old.tags | join(', ') }}{% endif %}
+                  </p>
+                  <form method="post" action="/memories/{{ memory.id }}/restore">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                    <input type="hidden" name="revision" value="{{ old.revision }}" />
+                    <button
+                      class="button"
+                      type="submit"
+                      data-pending-label="Restoring…"
+                      data-confirm="Replace the current text with revision {{ old.revision }}? The current version is kept in the history."
+                    >
+                      Restore revision {{ old.revision }}
+                    </button>
+                  </form>
+                </div>
+              </details>
+            </li>
+          {% endfor %}
+        </ol>
+      {% endif %}
+    </section>
+
+    <dialog id="delete-dialog" class="dialog" aria-labelledby="delete-title">
+      <form method="post" action="/memories/{{ memory.id }}/delete">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <h2 id="delete-title">Delete this memory?</h2>
+        <p>“{{ memory.title }}” will be removed. Agents will no longer see it. You can restore it later from Clean up → Recently deleted.</p>
+        <div class="form-actions">
+          <button class="button danger" type="submit" data-pending-label="Deleting…">Delete memory</button>
+          <button class="button ghost" type="button" data-close-dialog>Cancel</button>
+        </div>
+      </form>
+    </dialog>
+  {% endif %}
+{% endblock %}

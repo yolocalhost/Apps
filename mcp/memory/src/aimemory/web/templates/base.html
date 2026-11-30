@@ -1,0 +1,54 @@
+{# Base layout: skip link, header, flash region, main landmark. #}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{% block title %}Memory{% endblock %}</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%233b5bdb'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/static/app.css" />
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="/">
+        <span aria-hidden="true" class="brand-dot"></span>
+        <span>Memory</span>
+      </a>
+      <nav aria-label="Main">
+        <a href="/">All memories</a>
+        <a href="/memories/new">New memory</a>
+        <a href="/cleanup">Cleanup</a>
+        <a href="/import">Import</a>
+      </nav>
+      {% if user %}
+        <form method="post" action="/logout" class="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button class="link-button" type="submit">Sign out</button>
+        </form>
+      {% endif %}
+    </header>
+
+    <div class="flash-region" role="status" aria-live="polite">
+      {% if flash %}<p class="flash">{{ flash }}</p>{% endif %}
+    </div>
+
+    <main id="main" class="page">
+      {% block content %}{% endblock %}
+    </main>
+
+    <dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-title">
+      <h2 id="confirm-title">Are you sure?</h2>
+      <p data-confirm-message></p>
+      <div class="form-actions">
+        <button class="button danger" type="button" data-confirm-accept>Yes, continue</button>
+        <button class="button ghost" type="button" data-confirm-cancel>Cancel</button>
+      </div>
+    </dialog>
+
+    <footer class="site-footer">
+      <p>Local memory shared by GitHub Copilot and Codex.</p>
+    </footer>
+  </body>
+</html>

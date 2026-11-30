@@ -1,0 +1,17 @@
+{% macro file_list(scope, files) %}
+  {% if files %}
+    <ul class="file-list" aria-label="Files">
+      {% for path in files %}
+        {% set href = file_href(scope, path) %}
+        <li>
+          {% if href %}
+            <a class="file-path" href="{{ href }}" title="Open in VS Code" aria-label="Open {{ path }} in VS Code"><code>{{ path }}</code></a>
+          {% else %}
+            <code class="file-path">{{ path }}</code>
+          {% endif %}
+          <a class="file-related" href="/?{{ {'file': path} | urlencode }}" aria-label="Memories about {{ path }}">related</a>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+{% endmacro %}

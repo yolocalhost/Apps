@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Memory{% endblock %}
+{% block content %}
+  <section class="panel narrow">
+    <h1>Sign in</h1>
+    <p class="muted">This memory store lives on your machine. Use the password from <code>MEMORY_UI_PASSWORD</code> (or your <code>MEMORY_TOKEN</code>).</p>
+
+    {% if error %}
+      <p class="alert" role="alert">{{ error }}</p>
+    {% endif %}
+
+    <form method="post" action="/login" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <input type="hidden" name="next" value="{{ next_path }}" />
+      <div class="field">
+        <label for="password">Password</label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          autocomplete="current-password"
+          required
+          {% if error %}aria-invalid="true" aria-describedby="password-error"{% endif %}
+        />
+        {% if error %}<p id="password-error" class="field-error">{{ error }}</p>{% endif %}
+      </div>
+      <button class="button primary" type="submit" data-pending-label="Signing in…">Sign in</button>
+    </form>
+  </section>
+{% endblock %}

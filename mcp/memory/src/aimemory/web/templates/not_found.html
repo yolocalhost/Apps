@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Not found · Memory{% endblock %}
+{% block content %}
+  <section class="panel narrow">
+    <h1>Memory not found</h1>
+    {% if history %}
+      {% set last = history[0] %}
+      <p>
+        The memory <code>{{ memory_id }}</code> was deleted{% if last.change == 'merge' %} (merged into another one){% endif %}
+        {{ last.changed_at | humanize }}. Its last version was “{{ last.title }}”.
+      </p>
+      <form method="post" action="/memories/{{ memory_id }}/restore" class="form-actions">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <input type="hidden" name="revision" value="{{ last.revision }}" />
+        <button class="button primary" type="submit" data-pending-label="Restoring…">Restore it</button>
+        <a class="button ghost" href="/">Back to all memories</a>
+      </form>
+    {% else %}
+      <p>The memory <code>{{ memory_id }}</code> does not exist. It may have been deleted by you or by an agent.</p>
+      <p><a class="button" href="/">Back to all memories</a></p>
+    {% endif %}
+  </section>
+{% endblock %}
