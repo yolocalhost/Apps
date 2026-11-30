@@ -5,7 +5,7 @@
   const openDialog = (trigger) => {
     if (!dialog || typeof dialog.showModal !== 'function') {
       const label = trigger.getAttribute('data-delete-action');
-      if (label && window.confirm('Delete this memory? You can restore it later from Clean up.')) {
+      if (label && window.confirm('Delete this memory? You can restore it later from Cleanup.')) {
         submitDelete(trigger.dataset.deleteAction);
       }
       return;
@@ -188,4 +188,88 @@
     };
     window.setTimeout(poll, 3000);
   }
+  document.querySelectorAll('[data-js-only][hidden]').forEach((el) => {
+    el.hidden = false;
+  });
+
+  // A flash message belongs to one page view; drop it from the URL so a reload does not repeat it.
+  const url = new URL(window.location.href);
+  if (url.searchParams.has('flash')) {
+    url.searchParams.delete('flash');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  }
+
+  // Filters apply as soon as a value changes; the Apply button is only shown without JavaScript.
+  document.querySelectorAll('select[data-autosubmit]').forEach((select) => {
+    select.addEventListener('change', () => select.form?.requestSubmit());
+  });
+
+  // Keep shared filter URLs short: leave out empty fields.
+  document.querySelectorAll('form[method="get"]').forEach((form) => {
+    form.addEventListener('formdata', (event) => {
+      for (const [key, value] of [...event.formData.entries()]) {
+        if (value === '') event.formData.delete(key);
+      }
+    });
+  });
+
+  const wide = window.matchMedia('(min-width: 720px)');
+  document.querySelectorAll('details[data-open-wide]').forEach((details) => {
+    if (wide.matches) details.open = true;
+  });
+
+  // "/" jumps to search, like on GitHub.
+  const search = document.getElementById('q');
+  if (search) {
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return;
+      event.preventDefault();
+      search.focus();
+      search.select();
+    });
+  }
+
+  // Grow textareas with their content, up to the CSS max-height.
+  const grow = (area) => {
+    area.style.height = 'auto';
+    area.style.height = `${area.scrollHeight + 2}px`;
+  };
+  document.querySelectorAll('textarea[data-autogrow]').forEach((area) => {
+    grow(area);
+    area.addEventListener('input', () => grow(area));
+  });
+
+  // Warn before leaving a form with unsaved edits; Ctrl/Cmd+Enter saves.
+  let leaving = false;
+  document.addEventListener('submit', () => {
+    leaving = true;
+  });
+  window.addEventListener('pageshow', () => {
+    leaving = false;
+  });
+  document.querySelectorAll('form[data-unsaved-guard]').forEach((form) => {
+    let dirty = false;
+    form.addEventListener('input', () => {
+      dirty = true;
+    });
+    form.querySelectorAll('a[href]').forEach((link) => {
+      link.addEventListener('click', () => {
+        dirty = false;
+      });
+    });
+    window.addEventListener('beforeunload', (event) => {
+      if (dirty && !leaving) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
+    form.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
+  });
 })();

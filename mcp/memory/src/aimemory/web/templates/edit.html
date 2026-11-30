@@ -5,15 +5,19 @@
   <p class="breadcrumb"><a href="/">← All memories</a></p>
 
   <div class="page-head">
-    <h1>{{ "New memory" if is_new else "Edit memory" }}</h1>
-    {% if not is_new %}
-      <p class="muted meta-line">
-        Created {{ memory.created_at | humanize }} · updated {{ memory.updated_at | humanize }} ·
-        revision {{ memory.revision }} · source {{ memory.source }} ·
-        used {{ memory.use_count }}×{% if memory.last_used_at %}, last {{ memory.last_used_at | humanize }}{% endif %}
-        {%- if memory.reviewed_at %} · reviewed {{ memory.reviewed_at | humanize }}{% endif %}
-        {%- if memory.expires_at %} · expires {{ memory.expires_at.strftime("%Y-%m-%d") }}{% endif %}
-      </p>
+    {% if is_new %}
+      <h1>New memory</h1>
+      <p class="muted meta-line">Agents find it through MCP search. Keep it short, specific, and true.</p>
+    {% else %}
+      <div class="title-block">
+        <p class="eyebrow">
+          <span class="visually-hidden">Edit memory ·</span>
+          <span class="kind-chip kind-{{ memory.kind }}">{{ memory.kind }}</span>
+          <code>{{ memory.scope }}</code>
+          {% if memory.superseded_by %}<span class="chip small warn">replaced</span>{% endif %}
+        </p>
+        <h1>{{ memory.title }}</h1>
+      </div>
     {% endif %}
   </div>
 
@@ -33,158 +37,183 @@
     </p>
   {% endif %}
 
-  <form
-    method="post"
-    action="{{ '/memories' if is_new else '/memories/' ~ memory.id }}"
-    class="stack panel"
-    id="memory-form"
-  >
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-    {% if not is_new %}<input type="hidden" name="revision" value="{{ memory.revision }}" />{% endif %}
+  <div class="{{ 'edit-single' if is_new else 'detail-layout' }}">
+    <form
+      method="post"
+      action="{{ '/memories' if is_new else '/memories/' ~ memory.id }}"
+      class="stack panel"
+      id="memory-form"
+      data-unsaved-guard
+    >
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      {% if not is_new %}<input type="hidden" name="revision" value="{{ memory.revision }}" />{% endif %}
 
-    <div class="field">
-      <label for="title">Title</label>
-      <input id="title" name="title" type="text" maxlength="200" value="{{ form.title or '' }}" />
-      <p class="hint">Optional. Derived from the first line when left empty.</p>
-    </div>
-
-    <div class="field">
-      <label for="content">Content</label>
-      <textarea id="content" name="content" rows="10" required>{{ form.content or '' }}</textarea>
-      <p class="hint">Markdown is stored verbatim and escaped when displayed.</p>
-    </div>
-
-    <div class="field-row">
       <div class="field">
-        <label for="kind">Kind</label>
-        <select id="kind" name="kind">
-          {% for item in kinds %}
-            <option value="{{ item }}" {% if form.kind == item %}selected{% endif %}>{{ item }}</option>
-          {% endfor %}
-        </select>
+        <label for="title">Title</label>
+        <input id="title" name="title" type="text" maxlength="200" value="{{ form.title or '' }}" aria-describedby="title-hint" />
+        <p class="hint" id="title-hint">Optional. Derived from the first line when left empty.</p>
       </div>
-      <div class="field">
-        <label for="scope">Scope</label>
-        <input id="scope" name="scope" type="text" maxlength="80" value="{{ form.scope or 'default' }}" />
-      </div>
-      <div class="field grow">
-        <label for="tags">Tags</label>
-        <input id="tags" name="tags" type="text" value="{{ form.tags or '' }}" placeholder="comma,separated" />
-      </div>
-    </div>
 
-    <div class="field">
-      <label for="files">Files</label>
-      <textarea
-        id="files"
-        name="files"
-        rows="3"
-        spellcheck="false"
-        autocomplete="off"
-        placeholder="src/app.py"
-        aria-describedby="files-hint"
-      >{{ form.files or '' }}</textarea>
-      <p class="hint" id="files-hint">Optional. Paths this memory is about, one per line, relative to the repository. Up to 10.</p>
-      {% if not is_new %}{{ file_list(memory.scope, memory.files) }}{% endif %}
-    </div>
-
-    {% if not is_new %}
       <div class="field">
-        <label for="superseded_by">Replaced by</label>
-        <input
-          id="superseded_by"
-          name="superseded_by"
-          type="text"
-          maxlength="200"
-          spellcheck="false"
-          autocomplete="off"
-          value="{{ form.superseded_by or '' }}"
-          placeholder="Memory id or link"
-          aria-describedby="superseded-hint"
-        />
-        <p class="hint" id="superseded-hint">
-          Optional. When this memory is outdated, paste the id or link of the memory that is now correct.
-          Leave empty if this one is current.
+        <label for="content">Content</label>
+        <textarea id="content" name="content" rows="10" required data-autogrow aria-describedby="content-hint">{{ form.content or '' }}</textarea>
+        <p class="hint" id="content-hint">
+          Markdown is stored verbatim and escaped when displayed.
+          <span class="kbd-hint" data-js-only hidden>Press <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to save.</span>
         </p>
       </div>
-    {% endif %}
 
-    <div class="form-actions">
-      <button class="button primary" type="submit" data-pending-label="Saving…">
-        {{ "Save memory" if is_new else "Save changes" }}
-      </button>
-      <a class="button ghost" href="{{ '/' if is_new else '/memories/' ~ memory.id }}">Cancel</a>
+      <div class="field-row">
+        <div class="field">
+          <label for="kind">Kind</label>
+          <select id="kind" name="kind">
+            {% for item in kinds %}
+              <option value="{{ item }}" {% if form.kind == item %}selected{% endif %}>{{ item }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="scope">Scope</label>
+          <input id="scope" name="scope" type="text" maxlength="80" value="{{ form.scope or 'default' }}" spellcheck="false" autocomplete="off" />
+        </div>
+        <div class="field grow">
+          <label for="tags">Tags</label>
+          <input id="tags" name="tags" type="text" value="{{ form.tags or '' }}" placeholder="comma, separated" spellcheck="false" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="files">Files</label>
+        <textarea
+          id="files"
+          name="files"
+          rows="2"
+          class="compact"
+          data-autogrow
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="src/app.py"
+          aria-describedby="files-hint"
+        >{{ form.files or '' }}</textarea>
+        <p class="hint" id="files-hint">Optional. Paths this memory is about, one per line, relative to the repository. Up to 10.</p>
+        {% if not is_new %}{{ file_list(memory.scope, memory.files) }}{% endif %}
+      </div>
+
       {% if not is_new %}
-        <button
-          class="button danger"
-          type="button"
-          data-confirm-delete
-          data-delete-action="/memories/{{ memory.id }}/delete"
-          aria-label="Delete memory “{{ memory.title }}”"
-        >
-          Delete
-        </button>
+        <div class="field">
+          <label for="superseded_by">Replaced by</label>
+          <input
+            id="superseded_by"
+            name="superseded_by"
+            type="text"
+            maxlength="200"
+            spellcheck="false"
+            autocomplete="off"
+            value="{{ form.superseded_by or '' }}"
+            placeholder="Memory id or link"
+            aria-describedby="superseded-hint"
+          />
+          <p class="hint" id="superseded-hint">
+            Optional. When this memory is outdated, paste the id or link of the memory that is now correct.
+            Leave empty if this one is current.
+          </p>
+        </div>
       {% endif %}
-    </div>
-  </form>
 
-  {% if not is_new and replaces %}
-    <section class="cleanup-section" aria-labelledby="replaces-heading">
-      <h2 id="replaces-heading">Replaces <span class="count">{{ replaces | length }}</span></h2>
-      <ul class="plain-list">
-        {% for old in replaces %}
-          <li><a href="/memories/{{ old.id }}">“{{ old.title }}”</a> <span class="muted">· updated {{ old.updated_at | humanize }}</span></li>
-        {% endfor %}
-      </ul>
-    </section>
-  {% endif %}
+      <div class="form-actions">
+        <button class="button primary" type="submit" data-pending-label="Saving…">
+          {{ "Save memory" if is_new else "Save changes" }}
+        </button>
+        <a class="button ghost" href="{{ '/' if is_new else '/memories/' ~ memory.id }}">{{ "Cancel" if is_new else "Discard changes" }}</a>
+        {% if not is_new %}
+          <button
+            class="button danger push-end"
+            type="button"
+            data-confirm-delete
+            data-delete-action="/memories/{{ memory.id }}/delete"
+            aria-label="Delete memory “{{ memory.title }}”"
+          >
+            Delete
+          </button>
+        {% endif %}
+      </div>
+    </form>
+
+    {% if not is_new %}
+      <aside class="detail-aside" aria-label="About this memory">
+        <section class="panel aside-panel" aria-labelledby="details-heading">
+          <h2 id="details-heading">Details</h2>
+          <dl class="detail-list">
+            <div><dt>Created</dt><dd>{{ memory.created_at | humanize }}</dd></div>
+            <div><dt>Updated</dt><dd>{{ memory.updated_at | humanize }}</dd></div>
+            <div><dt>Revision</dt><dd>{{ memory.revision }}</dd></div>
+            <div><dt>Source</dt><dd>{{ memory.source }}</dd></div>
+            <div><dt>Used</dt><dd>{{ memory.use_count }}×{% if memory.last_used_at %}, last {{ memory.last_used_at | humanize }}{% endif %}</dd></div>
+            {% if memory.reviewed_at %}<div><dt>Reviewed</dt><dd>{{ memory.reviewed_at | humanize }}</dd></div>{% endif %}
+            <div><dt>Expires</dt><dd>{{ memory.expires_at.strftime("%Y-%m-%d") if memory.expires_at else "never" }}</dd></div>
+          </dl>
+        </section>
+
+        {% if replaces %}
+          <section class="panel aside-panel" aria-labelledby="replaces-heading">
+            <h2 id="replaces-heading">Replaces <span class="count">{{ replaces | length }}</span></h2>
+            <ul class="plain-list">
+              {% for old in replaces %}
+                <li><a href="/memories/{{ old.id }}">“{{ old.title }}”</a> <span class="muted">· updated {{ old.updated_at | humanize }}</span></li>
+              {% endfor %}
+            </ul>
+          </section>
+        {% endif %}
+
+        <section class="panel aside-panel" aria-labelledby="history-heading">
+          <h2 id="history-heading">History <span class="count">{{ history | length }}</span></h2>
+          {% if not history %}
+            <p class="hint">No earlier versions yet. A copy is saved each time the memory is changed, merged, or deleted.</p>
+          {% else %}
+            <ol class="history-list">
+              {% for old in history %}
+                <li>
+                  <details>
+                    <summary>
+                      Revision {{ old.revision }}
+                      <span class="muted">· {{ {"update": "before an edit", "merge": "before a merge", "delete": "before deletion", "restore": "before a restore"}[old.change] }} · {{ old.changed_at | humanize }}</span>
+                    </summary>
+                    <div class="history-body">
+                      <p class="memory-title">{{ old.title }}</p>
+                      <pre class="history-content">{{ old.content }}</pre>
+                      <p class="hint">
+                        {{ old.kind }} · scope <code>{{ old.scope }}</code>
+                        {%- if old.tags %} · tags {{ old.tags | join(', ') }}{% endif %}
+                      </p>
+                      <form method="post" action="/memories/{{ memory.id }}/restore">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                        <input type="hidden" name="revision" value="{{ old.revision }}" />
+                        <button
+                          class="button small"
+                          type="submit"
+                          data-pending-label="Restoring…"
+                          data-confirm="Replace the current text with revision {{ old.revision }}? The current version is kept in the history."
+                        >
+                          Restore revision {{ old.revision }}
+                        </button>
+                      </form>
+                    </div>
+                  </details>
+                </li>
+              {% endfor %}
+            </ol>
+          {% endif %}
+        </section>
+      </aside>
+    {% endif %}
+  </div>
 
   {% if not is_new %}
-    <section class="cleanup-section" aria-labelledby="history-heading">
-      <h2 id="history-heading">History <span class="count">{{ history | length }}</span></h2>
-      {% if not history %}
-        <p class="hint">No earlier versions. A copy is saved each time the memory is changed, merged, or deleted.</p>
-      {% else %}
-        <ol class="history-list">
-          {% for old in history %}
-            <li>
-              <details>
-                <summary>
-                  Revision {{ old.revision }}
-                  <span class="muted">· {{ {"update": "before an edit", "merge": "before a merge", "delete": "before deletion", "restore": "before a restore"}[old.change] }} · {{ old.changed_at | humanize }}</span>
-                </summary>
-                <div class="history-body">
-                  <p class="memory-title">{{ old.title }}</p>
-                  <pre class="history-content">{{ old.content }}</pre>
-                  <p class="hint">
-                    {{ old.kind }} · scope <code>{{ old.scope }}</code>
-                    {%- if old.tags %} · tags {{ old.tags | join(', ') }}{% endif %}
-                  </p>
-                  <form method="post" action="/memories/{{ memory.id }}/restore">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                    <input type="hidden" name="revision" value="{{ old.revision }}" />
-                    <button
-                      class="button"
-                      type="submit"
-                      data-pending-label="Restoring…"
-                      data-confirm="Replace the current text with revision {{ old.revision }}? The current version is kept in the history."
-                    >
-                      Restore revision {{ old.revision }}
-                    </button>
-                  </form>
-                </div>
-              </details>
-            </li>
-          {% endfor %}
-        </ol>
-      {% endif %}
-    </section>
-
     <dialog id="delete-dialog" class="dialog" aria-labelledby="delete-title">
       <form method="post" action="/memories/{{ memory.id }}/delete">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
         <h2 id="delete-title">Delete this memory?</h2>
-        <p>“{{ memory.title }}” will be removed. Agents will no longer see it. You can restore it later from Clean up → Recently deleted.</p>
+        <p>“{{ memory.title }}” will be removed. Agents will no longer see it. You can restore it later from Cleanup → Recently deleted.</p>
         <div class="form-actions">
           <button class="button danger" type="submit" data-pending-label="Deleting…">Delete memory</button>
           <button class="button ghost" type="button" data-close-dialog>Cancel</button>

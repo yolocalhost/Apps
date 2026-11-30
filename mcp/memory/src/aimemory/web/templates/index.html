@@ -4,119 +4,135 @@
 {% block content %}
   <div class="page-head">
     <h1>Memories</h1>
-    <div class="form-actions">
-      <a class="button" href="/cleanup">Clean up</a>
-      <a class="button primary" href="/memories/new">New memory</a>
-    </div>
+    <p class="muted meta-line">What your agents remember across sessions. Search, filter, and fix anything that is wrong.</p>
   </div>
 
-  <form class="filters" method="get" action="/" role="search">
-    <div class="field grow">
-      <label for="q">Search</label>
-      <input
-        id="q"
-        name="q"
-        type="search"
-        value="{{ q }}"
-        placeholder="Search titles, content, and tags"
-        autocomplete="off"
-        spellcheck="false"
-      />
+  <form class="search-panel" method="get" action="/" role="search" aria-label="Memories">
+    <div class="search-row">
+      <label class="visually-hidden" for="q">Search memories</label>
+      <div class="search-box">
+        <svg class="search-icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="2" /><path d="m13 13 4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+        <input
+          id="q"
+          name="q"
+          type="search"
+          value="{{ q }}"
+          placeholder="Search titles, content, and tags"
+          autocomplete="off"
+          spellcheck="false"
+          enterkeyhint="search"
+          aria-keyshortcuts="/"
+        />
+        <kbd class="search-key" aria-hidden="true">/</kbd>
+      </div>
+      <button class="button primary" type="submit" data-pending-label="Searching…">Search</button>
     </div>
-    <div class="field">
-      <label for="scope">Scope</label>
-      <select id="scope" name="scope">
-        <option value="">Any scope</option>
-        {% for item in facets.scopes %}
-          <option value="{{ item }}" {% if scope == item %}selected{% endif %}>{{ item }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="field">
-      <label for="kind">Kind</label>
-      <select id="kind" name="kind">
-        <option value="">Any kind</option>
-        {% for item in kinds %}
-          <option value="{{ item }}" {% if kind == item %}selected{% endif %}>{{ item }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="field">
-      <label for="tag">Tag</label>
-      <select id="tag" name="tag">
-        <option value="">Any tag</option>
-        {% for item in facets.tags %}
-          <option value="{{ item }}" {% if tag == item %}selected{% endif %}>{{ item }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="field">
-      <label for="sort">Sort</label>
-      <select id="sort" name="sort">
-        <option value="updated" {% if sort == "updated" %}selected{% endif %}>Last updated</option>
-        <option value="created" {% if sort == "created" %}selected{% endif %}>Created</option>
-        <option value="title" {% if sort == "title" %}selected{% endif %}>Title</option>
-      </select>
-    </div>
-    <div class="field">
-      <label for="show">Show</label>
-      <select id="show" name="show">
-        <option value="" {% if not show %}selected{% endif %}>Current only</option>
-        <option value="all" {% if show == "all" %}selected{% endif %}>Include replaced</option>
-      </select>
-    </div>
+    <details class="filter-more" data-open-wide {% if more_filters %}open{% endif %}>
+      <summary>
+        Filters{% if more_filters %} <span class="count">{{ more_filters }}</span>{% endif %}
+      </summary>
+      <div class="filter-grid">
+        <div class="field">
+          <label for="scope">Scope</label>
+          <select id="scope" name="scope" data-autosubmit>
+            <option value="">Any scope</option>
+            {% for item in facets.scopes %}
+              <option value="{{ item }}" {% if scope == item %}selected{% endif %}>{{ item }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="kind">Kind</label>
+          <select id="kind" name="kind" data-autosubmit>
+            <option value="">Any kind</option>
+            {% for item in kinds %}
+              <option value="{{ item }}" {% if kind == item %}selected{% endif %}>{{ item }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="tag">Tag</label>
+          <select id="tag" name="tag" data-autosubmit>
+            <option value="">Any tag</option>
+            {% for item in facets.tags %}
+              <option value="{{ item }}" {% if tag == item %}selected{% endif %}>{{ item }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="sort">Sort</label>
+          <select id="sort" name="sort" data-autosubmit>
+            <option value="updated" {% if sort == "updated" %}selected{% endif %}>Last updated</option>
+            <option value="created" {% if sort == "created" %}selected{% endif %}>Created</option>
+            <option value="title" {% if sort == "title" %}selected{% endif %}>Title</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="show">Show</label>
+          <select id="show" name="show" data-autosubmit>
+            <option value="" {% if not show %}selected{% endif %}>Current only</option>
+            <option value="all" {% if show == "all" %}selected{% endif %}>Include replaced</option>
+          </select>
+        </div>
+        <noscript>
+          <div class="filters-actions">
+            <button class="button" type="submit">Apply</button>
+          </div>
+        </noscript>
+      </div>
+    </details>
     <input type="hidden" name="direction" value="{{ direction }}" />
     {% if file %}<input type="hidden" name="file" value="{{ file }}" />{% endif %}
-    <div class="filters-actions">
-      <button class="button" type="submit" data-pending-label="Searching…">Apply</button>
-      {% if has_filters %}<a class="button ghost" href="/">Clear</a>{% endif %}
-    </div>
   </form>
 
-  <p class="result-count" role="status">
-    {% if result.total %}
-      {{ result.total }} memor{{ "y" if result.total == 1 else "ies" }}{% if q %} matching “{{ q }}”{% endif %}{% if file %} about <code>{{ file }}</code>{% endif %}
-    {% elif has_filters %}
-      No memories match these filters.
-    {% else %}
-      Nothing saved yet.
-    {% endif %}
-    {% if result.total and result.matched == "any" %}
-      <br /><span class="muted">No memory contains every word, so these contain some of them.</span>
-    {% endif %}
-  </p>
+  <div class="result-bar">
+    <p class="result-count" role="status">
+      {% if result.total %}
+        <strong>{{ result.total }}</strong> memor{{ "y" if result.total == 1 else "ies" }}{% if q %} matching “{{ q }}”{% endif %}{% if file %} about <code>{{ file }}</code>{% endif %}
+      {% elif has_filters %}
+        No memories match these filters.
+      {% else %}
+        Nothing saved yet.
+      {% endif %}
+      {% if result.total and result.matched == "any" %}
+        <br /><span class="muted">No memory contains every word, so these contain some of them.</span>
+      {% endif %}
+    </p>
+    {% if has_filters and result.total %}<a class="button ghost small" href="/">Clear filters</a>{% endif %}
+  </div>
 
   {% if result.results %}
     <ul class="memory-list">
       {% for item in result.results %}
-        <li class="memory-row">
-          <div class="memory-main">
+        <li class="memory-row card-link">
+          <div class="memory-head">
+            <a class="kind-chip kind-{{ item.kind }}" href="{{ filter_url(kind=item.kind, page=None) }}" aria-label="Only {{ item.kind }} memories">{{ item.kind }}</a>
             <h2 class="memory-title">
-              <a href="/memories/{{ item.id }}">{{ item.title }}</a>
-              {% if item.superseded_by %}<span class="chip small warn">replaced</span>{% endif %}
+              <a class="stretched" href="/memories/{{ item.id }}">{{ item.title }}</a>
             </h2>
-            <p class="memory-snippet">{{ item.snippet | highlight }}</p>
+            {% if item.superseded_by %}<span class="chip small warn">replaced</span>{% endif %}
           </div>
-          <dl class="memory-meta">
-            <div><dt>Kind</dt><dd><span class="chip">{{ item.kind }}</span></dd></div>
-            <div><dt>Scope</dt><dd><code>{{ item.scope }}</code></dd></div>
-            <div><dt>Updated</dt><dd>{{ item.updated_at | humanize }}</dd></div>
-            <div><dt>Source</dt><dd>{{ item.source }}</dd></div>
-          </dl>
-          {% if item.tags %}
-            <ul class="tag-list" aria-label="Tags">
-              {% for item_tag in item.tags %}<li class="chip small">{{ item_tag }}</li>{% endfor %}
-            </ul>
-          {% endif %}
+          <p class="memory-snippet">{{ item.snippet | highlight }}</p>
+          <div class="memory-foot">
+            <a class="scope-chip" href="{{ filter_url(scope=item.scope, page=None) }}" aria-label="Only scope {{ item.scope }}">{{ item.scope }}</a>
+            <span class="muted">Updated {{ item.updated_at | humanize }} · {{ item.source }}</span>
+            {% if item.tags %}
+              <ul class="tag-list" aria-label="Tags">
+                {% for item_tag in item.tags %}
+                  <li><a class="chip small" href="{{ filter_url(tag=item_tag, page=None) }}" aria-label="Only tag {{ item_tag }}">{{ item_tag }}</a></li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+          </div>
           {{ file_list(item.scope, item.files) }}
         </li>
       {% endfor %}
     </ul>
 
     <nav class="pagination" aria-label="Pagination">
-      {% if prev_url %}<a class="button ghost" href="{{ prev_url }}">Previous</a>{% endif %}
+      {% if prev_url %}<a class="button" href="{{ prev_url }}" rel="prev">← Previous</a>{% else %}<span></span>{% endif %}
       <span class="muted">Page {{ result.page }} of {{ result.pages }}</span>
-      {% if next_url %}<a class="button ghost" href="{{ next_url }}">Next</a>{% endif %}
+      {% if next_url %}<a class="button" href="{{ next_url }}" rel="next">Next →</a>{% else %}<span></span>{% endif %}
     </nav>
   {% else %}
     <div class="empty">

@@ -292,6 +292,31 @@ def test_filters_render_facets(page: tuple[TestClient, str]) -> None:
     assert 'value="alpha"' in response.text
 
 
+def test_memory_card_links_to_filters_and_truncates_snippet(page: tuple[TestClient, str]) -> None:
+    client, token = page
+    client.post(
+        "/memories",
+        data={
+            "title": "Long card",
+            "content": "word " * 80,
+            "kind": "fact",
+            "scope": "repo:x",
+            "tags": "alpha",
+            "csrf_token": token,
+        },
+        follow_redirects=False,
+    )
+    response = client.get("/?q=word")
+    text = html_module.unescape(response.text)
+    assert 'href="/?q=word&scope=repo%3Ax' in text
+    assert 'href="/?q=word&tag=alpha' in text
+    assert 'href="/?q=word&kind=fact' in text
+
+    plain = html_module.unescape(client.get("/").text)
+    assert re.search(r'<a href="/" aria-current="page"', plain)
+    assert "word…" in plain
+
+
 def test_json_api_crud(signed_in: TestClient) -> None:
     token = csrf_from(signed_in.get("/").text)
     headers = {"x-csrf-token": token}

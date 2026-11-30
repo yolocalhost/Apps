@@ -436,6 +436,14 @@ def import_request(entry: Any, default_scope: str) -> WriteRequest:
         raise ValidationError(_pydantic_message(exc)) from exc
 
 
+# First 180 characters on one line, with an ellipsis when the content is longer.
+PLAIN_SNIPPET = (
+    "CASE WHEN length(m.content) > 180 "
+    "THEN rtrim(substr(replace(m.content, char(10), ' '), 1, 180)) || '…' "
+    "ELSE replace(m.content, char(10), ' ') END"
+)
+
+
 class MemoryService:
     def __init__(
         self,
@@ -507,7 +515,7 @@ class MemoryService:
                         matched = "any"
             else:
                 sql = (
-                    "SELECT m.*, substr(replace(m.content, char(10), ' '), 1, 180) AS snippet "
+                    f"SELECT m.*, {PLAIN_SNIPPET} AS snippet "
                     f"FROM memories m WHERE {' AND '.join(where)} "
                     "ORDER BY m.updated_at DESC LIMIT ?"
                 )
@@ -551,7 +559,7 @@ class MemoryService:
             else:
                 total = self._count_plain(conn, where, params)
                 sql = (
-                    "SELECT m.*, substr(replace(m.content, char(10), ' '), 1, 180) AS snippet "
+                    f"SELECT m.*, {PLAIN_SNIPPET} AS snippet "
                     f"FROM memories m WHERE {' AND '.join(where)} "
                     f"ORDER BY m.{order_column} {order} LIMIT ? OFFSET ?"
                 )

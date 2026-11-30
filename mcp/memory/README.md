@@ -111,16 +111,16 @@ Verify with `codex mcp list` — `memory` should show as connected.
 
 | Page | What you can do |
 |------|-----------------|
-| `/` | Browse, filter by scope/kind/tag, search, paginate; replaced memories are hidden unless **Show: Include replaced** is picked |
+| `/` | Browse, search (press <kbd>/</kbd>), filter by scope/kind/tag, paginate; click a kind, scope, or tag on a card to filter by it; replaced memories are hidden unless **Show: Include replaced** is picked |
 | `/memories/new` | Create a memory by hand |
-| `/memories/{id}` | Edit, mark as replaced by another memory, see earlier versions and restore one, or delete with a confirmation dialog |
+| `/memories/{id}` | Edit (<kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Enter</kbd> saves, leaving with unsaved edits asks first), mark as replaced by another memory, see earlier versions and restore one, or delete with a confirmation dialog |
 | `/cleanup` | Review possible duplicates and stale or time-sensitive memories; keep, merge, or delete; run the AI review and contradiction check; restore recently deleted memories |
 | `/import` | Import memories extracted from Teams and Outlook by another assistant |
 | `/login` | Sign in with `MEMORY_UI_PASSWORD` (falls back to `MEMORY_TOKEN`) |
 
 ### Cleanup
 
-The **Clean up** button on the list opens `/cleanup`, which flags:
+**Cleanup** in the header opens `/cleanup`, which flags:
 
 - **Possible duplicates**: memories in the same scope whose words overlap by 40 % or more
   (writes are only blocked from 70 %). Pick one to keep and merge; the others are deleted and
@@ -252,7 +252,7 @@ or by its trailing segments.
 
 **History.** Before a memory is edited, merged, deleted, or restored, its previous version is
 saved. The memory page lists earlier versions with **Restore**; a deleted memory's page offers
-**Restore it**, and **Clean up → Recently deleted** lists the latest ones. Agents use
+**Restore it**, and **Cleanup → Recently deleted** lists the latest ones. Agents use
 `memory_history` and `memory_restore`. Saved versions are kept for `MEMORY_HISTORY_DAYS` (180),
 then pruned. Saving without a change does not create a version.
 

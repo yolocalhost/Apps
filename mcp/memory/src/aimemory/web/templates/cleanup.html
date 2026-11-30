@@ -27,6 +27,19 @@
     </div>
   </form>
 
+  {% set jump = [] %}
+  {% if suggestions %}{% set _ = jump.append(('suggestions-heading', 'AI suggestions', suggestions | length)) %}{% endif %}
+  {% if candidates.duplicates %}{% set _ = jump.append(('duplicates-heading', 'Duplicates', candidates.duplicates_total)) %}{% endif %}
+  {% if candidates.review %}{% set _ = jump.append(('review-heading', 'Needs review', candidates.review_total)) %}{% endif %}
+  {% if deleted %}{% set _ = jump.append(('deleted-heading', 'Recently deleted', deleted | length)) %}{% endif %}
+  {% if jump | length > 1 %}
+    <nav class="jump-nav" aria-label="Sections on this page">
+      {% for target, label, n in jump %}
+        <a href="#{{ target }}">{{ label }} <span class="count">{{ n }}</span></a>
+      {% endfor %}
+    </nav>
+  {% endif %}
+
   <details class="panel agent-panel">
     <summary>Review with an agent</summary>
     <p class="hint">
@@ -280,7 +293,7 @@
                       <p class="hint">
                         {{ memory.kind }} · updated {{ memory.updated_at | humanize }} ·
                         used {{ memory.use_count }}× · source {{ memory.source }} ·
-                        <a href="/memories/{{ memory.id }}">Open</a>
+                        <a href="/memories/{{ memory.id }}" aria-label="Open “{{ memory.title }}”">Open</a>
                       </p>
                       {{ file_list(memory.scope, memory.files) }}
                     </div>
@@ -293,6 +306,7 @@
                   type="submit"
                   data-pending-label="Merging…"
                   data-confirm="Keep the selected memory and delete the other {{ group.memories | length - 1 }}? You can restore them from Recently deleted."
+                  aria-label="Merge duplicate group {{ group_index }} into the selected memory"
                 >
                   Merge into selected
                 </button>
@@ -301,6 +315,7 @@
                   type="submit"
                   formaction="/cleanup/keep"
                   data-pending-label="Saving…"
+                  aria-label="Duplicate group {{ group_index }} are not duplicates, keep all"
                 >
                   Not duplicates, keep all
                 </button>

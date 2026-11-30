@@ -408,6 +408,9 @@ def build_router(ctx: WebContext) -> APIRouter:  # noqa: C901 - route table is t
             prev_url=f"/?{query_string(**params, page=page - 1)}" if page > 1 else None,
             next_url=f"/?{query_string(**params, page=page + 1)}" if page < result.pages else None,
             has_filters=any([q, scope, kind, tag, file, show]),
+            more_filters=sum(1 for value in (scope, kind, tag, show) if value)
+            + (sort != "updated"),
+            filter_url=lambda **changes: f"/?{query_string(**{**params, **changes})}",
         )
 
     @router.get("/memories/new", response_class=HTMLResponse)
