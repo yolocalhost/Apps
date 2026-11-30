@@ -68,6 +68,8 @@ CLOCK_TIME = r"\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?[Mm]\.?)?"
 SPEAKER_TIME_PATTERN = re.compile(
     rf"^(?P<prefix>{CLOCK_TIME}\s+)?(?P<label>.+?)(?P<suffix>\s+{CLOCK_TIME})?$"
 )
+ICON_NOISE_PATTERN = re.compile(r"^[a-z]{1,2}\s+|\s+[a-z]{1,2}$")
+AVATAR_INITIALS_LINE_PATTERN = re.compile(r"[A-ZÀ-Ž]{2}")
 NAME_MATCH_RATIO = 0.85
 BADGED_NAME_MATCH_RATIO = 0.8
 ATTENDEE_STATUS_WORDS = frozenset(
@@ -487,26 +489,41 @@ def canonical_speaker_label(line, names):
     prefix = timestamp_match.group("prefix") or ""
     time_suffix = timestamp_match.group("suffix") or ""
     label = timestamp_match.group("label").strip()
+    speaker = match_speaker_label(label, names)
+    if not speaker:
+        # Icons next to a caption name are read as stray letters, e.g. "Jim Osborne io".
+        stripped = ICON_NOISE_PATTERN.sub("", label).strip()
+        if stripped != label:
+            speaker = match_speaker_label(stripped, names)
+    return prefix + speaker + time_suffix if speaker else ""
+
+
+def match_speaker_label(label, names):
     folded_label = label.casefold()
     for name in names:
         folded_name = name.casefold()
         if folded_label == folded_name:
-            return prefix + name + time_suffix
+            return name
         if folded_label.startswith(folded_name + " "):
             suffix = label[len(name):].strip()
             if NAME_BADGE_PATTERN.fullmatch(suffix):
                 kept = badge_suffix(name_tokens(suffix))
-                return f"{prefix}{name} {kept}".rstrip() + time_suffix
+                return f"{name} {kept}".rstrip()
 
     matched_name, rest = match_speaker_name(label, names)
     if matched_name:
         suffix = badge_suffix(rest)
-        return f"{prefix}{matched_name} {suffix}".rstrip() + time_suffix
+        return f"{matched_name} {suffix}".rstrip()
 
     trimmed = label.strip(" \t•*.:>|")
     if SPEAKER_BADGE_PATTERN.fullmatch(trimmed):
-        return prefix + trimmed + time_suffix
+        return trimmed
     return ""
+
+
+def speaker_initials(label):
+    words = re.findall(r"[A-Za-zÀ-ž]+", speaker_without_time(label))
+    return "".join(word[0] for word in words[:2]).upper()
 
 
 def speaker_without_time(label):
@@ -858,6 +875,13 @@ def split_embedded_speaker(text, names):
     return segments
 
 
+def is_avatar_initials(line, nearby_labels):
+    """Return True for an avatar such as "JO" that OCR read next to Jim Osborne's caption."""
+    return bool(AVATAR_INITIALS_LINE_PATTERN.fullmatch(line)) and any(
+        label and speaker_initials(label) == line for label in nearby_labels
+    )
+
+
 def process_ocr_lines(lines, source_language, names):
     state["revision_entry_id"] = state["active_entry_id"]
     scan_speaker = state["current_speaker"]
@@ -881,11 +905,11 @@ def process_ocr_lines(lines, source_language, names):
             if canonical_speaker_label(segment, names):
                 scan_speaker = state["current_speaker"]
 
-    for line in lines:
-        clean = normalize_line(line)
-        if not clean:
+    cleaned = [clean for clean in (normalize_line(line) for line in lines) if clean]
+    labels = [canonical_speaker_label(clean, names) for clean in cleaned]
+    for index, (clean, speaker_label) in enumerate(zip(cleaned, labels)):
+        if is_avatar_initials(clean, labels[max(index - 1, 0) : index + 2]):
             continue
-        speaker_label = canonical_speaker_label(clean, names)
         if speaker_label:
             flush_text()
             scan_speaker = speaker_label
