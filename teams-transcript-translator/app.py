@@ -64,6 +64,10 @@ SPEAKER_BADGE_PATTERN = re.compile(
 )
 NAME_BADGE_PATTERN = re.compile(r"\d{1,8}(?:\s+[A-Za-zÀ-ž]{2,6})?")
 KEPT_BADGE_PATTERN = re.compile(r"\d{3,8}(?:\s+[A-Za-zÀ-ž]{2,6})?")
+CLOCK_TIME = r"\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?[Mm]\.?)?"
+SPEAKER_TIME_PATTERN = re.compile(
+    rf"^(?P<prefix>{CLOCK_TIME}\s+)?(?P<label>.+?)(?P<suffix>\s+{CLOCK_TIME})?$"
+)
 NAME_MATCH_RATIO = 0.85
 BADGED_NAME_MATCH_RATIO = 0.8
 ATTENDEE_STATUS_WORDS = frozenset(
@@ -478,32 +482,36 @@ def canonical_speaker_label(line, names):
     if not clean:
         return ""
 
-    timestamp_match = re.match(
-        r"^(?P<prefix>\d{1,2}:\d{2}(?::\d{2})?\s+)?(?P<label>.+)$",
-        clean,
-    )
+    # Teams shows the time before the name in transcripts and after the name and badge in chat.
+    timestamp_match = SPEAKER_TIME_PATTERN.match(clean)
     prefix = timestamp_match.group("prefix") or ""
+    time_suffix = timestamp_match.group("suffix") or ""
     label = timestamp_match.group("label").strip()
     folded_label = label.casefold()
     for name in names:
         folded_name = name.casefold()
         if folded_label == folded_name:
-            return prefix + name
+            return prefix + name + time_suffix
         if folded_label.startswith(folded_name + " "):
             suffix = label[len(name):].strip()
             if NAME_BADGE_PATTERN.fullmatch(suffix):
                 kept = badge_suffix(name_tokens(suffix))
-                return f"{prefix}{name} {kept}".rstrip()
+                return f"{prefix}{name} {kept}".rstrip() + time_suffix
 
     matched_name, rest = match_speaker_name(label, names)
     if matched_name:
         suffix = badge_suffix(rest)
-        return f"{prefix}{matched_name} {suffix}".rstrip()
+        return f"{prefix}{matched_name} {suffix}".rstrip() + time_suffix
 
     trimmed = label.strip(" \t•*.:>|")
     if SPEAKER_BADGE_PATTERN.fullmatch(trimmed):
-        return prefix + trimmed
+        return prefix + trimmed + time_suffix
     return ""
+
+
+def speaker_without_time(label):
+    match = SPEAKER_TIME_PATTERN.match(label.strip())
+    return match.group("label").strip() if match else label.strip()
 
 
 def is_attendee_status(text):
@@ -797,8 +805,12 @@ def starts_inline_block(tail):
 
 
 def consume_badge_tail(tail):
-    match = re.match(r"\s*\d{1,8}(?:\s+[A-ZÀ-Ž]{2,6}(?![A-Za-zÀ-ž]))?", tail)
-    return match.end() if match else 0
+    """Return the length of a badge and chat time after a name, and whether a time was found."""
+    match = re.match(
+        rf"(?:\s*\d{{1,8}}(?![:\d])(?:\s+[A-ZÀ-Ž]{{2,6}}(?![A-Za-zÀ-ž]))?)?(?P<time>\s+{CLOCK_TIME})?",
+        tail,
+    )
+    return match.end(), bool(match.group("time"))
 
 
 def split_embedded_speaker(text, names):
@@ -816,7 +828,7 @@ def split_embedded_speaker(text, names):
             while position != -1:
                 end = position + len(name)
                 tail = remaining[end:]
-                badge_length = consume_badge_tail(tail)
+                badge_length, has_time = consume_badge_tail(tail)
                 starts_block = position == 0 or bool(
                     re.search(r"[.!?][\s•*·>|\-]*$", remaining[:position])
                 )
@@ -824,7 +836,7 @@ def split_embedded_speaker(text, names):
                 if (
                     starts_block
                     and ends_word
-                    and starts_inline_block(tail[badge_length:])
+                    and (has_time or starts_inline_block(tail[badge_length:]))
                     and (found is None or position < found[0])
                 ):
                     found = (position, end, badge_length, name)
@@ -988,8 +1000,9 @@ def transcript_summary(path, root=TRANSCRIPTS_PATH):
             line_count or speakers or (len(line.split()) <= 6 and line[-1] not in ".?!,")
         )
         if is_heading:
-            if line not in speakers:
-                speakers.append(line)
+            speaker = speaker_without_time(line)
+            if speaker not in speakers:
+                speakers.append(speaker)
         else:
             line_count += 1
         after_blank = False

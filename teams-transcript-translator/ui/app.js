@@ -86,7 +86,9 @@
     return letters.toUpperCase();
   }
 
-  function hue(name) {
+  function hue(label) {
+    // Chat headings carry the message time; the same person keeps one color.
+    const name = label.replace(/(^|\s)\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?[Mm]\.?)?(?=\s|$)/g, " ").trim();
     let hash = 0;
     for (const char of name) hash = (hash * 31 + char.codePointAt(0)) % 360;
     return hash;

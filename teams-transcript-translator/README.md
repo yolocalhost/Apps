@@ -88,7 +88,7 @@ OCR lines belonging to the same visible speaker block are shown as one paragraph
 
 When a speaker returns after another speaker, the speaker heading is shown again. This keeps a short utterance from absorbing the next speaker's text.
 
-Names from `names.txt` are kept as the canonical speaker labels. Teams speaker badges are matched tolerantly: bullet or punctuation noise before and after the name, separated or joined words, stray badge characters, `Name Surname` alone, and the numeric Teams suffix are all recognized, so a badge such as `Vlad Radu | BCR` or `Vlad Radu BCR 6076 ED` still resolves to the configured participant. Numeric Teams suffixes are kept in the label. A participant badge that OCR reads in the middle of a paragraph starts a new speaker block instead of becoming part of the previous speaker's text.
+Names from `names.txt` are kept as the canonical speaker labels. Teams speaker badges are matched tolerantly: bullet or punctuation noise before and after the name, separated or joined words, stray badge characters, `Name Surname` alone, and the numeric Teams suffix are all recognized, so a badge such as `Vlad Radu | BCR` or `Vlad Radu BCR 6076 ED` still resolves to the configured participant. Numeric Teams suffixes are kept in the label. Message times in Teams chat headings, such as `Freingruber Rene 6076 ED 14:53` or `… 2:54 PM`, are also recognized and kept, even for names not in `names.txt`. A participant badge that OCR reads in the middle of a paragraph starts a new speaker block instead of becoming part of the previous speaker's text.
 
 Obvious OCR fragments without normal text, such as `-**+` or `***`, are ignored.
 
