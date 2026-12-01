@@ -1286,7 +1286,7 @@ def save_transcript(entries, root=TRANSCRIPTS_PATH, saved_at=None):
 
 def extract_meeting_notes(original_path):
     def run():
-        events.put(("status", "Transcript saved. Extracting meeting notes…"))
+        events.put(("status", "Transcript saved. Correcting transcript and extracting meeting notes…"))
         try:
             notes, _, memory_error = meeting_notes.process_transcript(original_path)
         except Exception as exc:

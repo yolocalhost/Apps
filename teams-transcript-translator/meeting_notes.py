@@ -24,6 +24,8 @@ PROJECTS_PATH = Path(
 TRANSCRIPTS_PATH = Path(__file__).with_name("transcripts")
 FALLBACK_SCOPE = "meetings"
 CHUNK_CHARS = 40_000
+CORRECT_CHUNK_CHARS = 12_000
+MIN_CORRECTED_SHARE = 0.5
 EXISTING_LIMIT = 50
 REQUEST_TIMEOUT = 300
 NOTE_TYPES = ("decision", "fact", "action-item", "open-question", "contact")
@@ -46,6 +48,27 @@ SECRET_PATTERNS = (
     re.compile(r"(?<=-s )'[^']+'"),
     re.compile(r"\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}\b"),
 )
+
+CORRECT_PROMPT = """You proofread a Microsoft Teams meeting transcript (English or German) that was
+captured by screen OCR of Teams live captions. It contains two kinds of errors:
+- OCR errors: letters misread or cut off, e.g. "scneucnenegger unristan ou7o tu" for
+  "Scheuchenegger Christian 6076 ED", "Inomas" for "Thomas", "lasst" for "lässt".
+- Speech-recognition errors from Teams: words that sound like the intended term, e.g.
+  "Seam" for "SIEM", "Gravana" for "Grafana", "Waff" for "WAF".
+
+Each input line is "Speaker: text" or plain text. Return the same lines, corrected:
+- Fix a word only when the context makes the intended word clear. Otherwise keep it as is.
+- Restore speaker names and names in the text from the participant list.
+- Never guess a speaker for a line without one. Only a garbled name inside the text, such as
+  "scneucnenegger unristan ou7o tu OK", may become that line's speaker.
+- Fix product and technology names only to well-known spellings that fit the context.
+- Drop lines that are unreadable garbage or that repeat content of an earlier line.
+- Keep the original language. Do not translate, summarize, reorder, or add content.
+- Keep identifiers exactly: hostnames, IPs, ports, versions, ticket ids, numbers, dates.
+
+Participants: {participants}
+
+Return only JSON: {{"lines": ["Speaker: corrected text", "..."]}}"""
 
 EXTRACT_PROMPT = """You turn noisy OCR of a Microsoft Teams meeting transcript (English or German)
 into durable engineering notes for AI coding agents (Codex, GitHub Copilot) working in the
@@ -361,6 +384,24 @@ def normalize_note(note, projects):
     }
 
 
+def correct_chunk(prompt, chunk):
+    reply = chat_json(prompt, chunk)
+    lines = reply.get("lines") if isinstance(reply.get("lines"), list) else []
+    corrected = "\n".join(str(line).strip() for line in lines if str(line).strip())
+    # A reply that lost most of the text is a failed correction, not removed garbage.
+    if len(corrected) < len(chunk) * MIN_CORRECTED_SHARE:
+        return chunk
+    return corrected
+
+
+def correct_transcript(cleaned, participants):
+    """Fix OCR and speech-recognition errors so they do not end up in the notes."""
+    prompt = CORRECT_PROMPT.format(participants=", ".join(participants) or "(unknown)")
+    return "\n".join(
+        correct_chunk(prompt, chunk) for chunk in chunk_text(cleaned, CORRECT_CHUNK_CHARS)
+    )
+
+
 def extract_notes(text, projects, participants):
     project_lines = "\n".join(
         f"- {name}: {summary}" if summary else f"- {name}" for name, summary in projects.items()
@@ -371,8 +412,7 @@ def extract_notes(text, projects, participants):
         fallback=FALLBACK_SCOPE,
     )
     notes = []
-    cleaned = clean_transcript(text)
-    for index, chunk in enumerate(chunk_text(cleaned), start=1):
+    for index, chunk in enumerate(chunk_text(text), start=1):
         reply = chat_json(prompt, f"Transcript part {index}:\n\n{chunk}")
         for note in reply.get("notes", []):
             normalized = normalize_note(note, projects)
@@ -514,6 +554,10 @@ def notes_path(path):
     return path.with_name(path.name.replace("_original.txt", "_notes.md"))
 
 
+def corrected_path(path):
+    return path.with_name(path.name.replace("_original.txt", "_corrected.txt"))
+
+
 def write_local_notes(notes, path, projects, memory_error=None):
     date, time = meeting_info(path)
     lines = [f"# Meeting notes {date} {time}".rstrip(), "", f"Source: `{path.name}`", ""]
@@ -538,7 +582,12 @@ def write_local_notes(notes, path, projects, memory_error=None):
 def process_transcript(path, dry_run=False):
     path = Path(path)
     projects = available_projects()
-    notes = extract_notes(path.read_text(encoding="utf-8"), projects, load_participants())
+    participants = load_participants()
+    cleaned = clean_transcript(path.read_text(encoding="utf-8"))
+    corrected = correct_transcript(cleaned, participants)
+    if not dry_run:
+        corrected_path(path).write_text(corrected + "\n", encoding="utf-8")
+    notes = extract_notes(corrected, projects, participants)
     if dry_run:
         return notes, None, None
     memory_error = None
