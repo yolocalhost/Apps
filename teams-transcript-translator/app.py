@@ -58,6 +58,8 @@ WORD_PATTERN = re.compile(r"[A-Za-zÀ-ž]+(?:['’-][A-Za-zÀ-ž]+)?")
 OCR_TEXT_PATTERN = re.compile(r"[A-Za-zÀ-ž]{2,}")
 COMPARABLE_WORD_PATTERN = re.compile(r"[A-Za-zÀ-ž0-9]+")
 MIN_OCR_OVERLAP_WORDS = 3
+OCR_MATCH_RATIO = 0.9
+CLIPPED_EDGE_PX = 1.0
 SPEAKER_BADGE_PATTERN = re.compile(
     r"[A-ZÀ-Ž][A-Za-zÀ-ž.'-]*(?:\s+[A-ZÀ-Ž][A-Za-zÀ-ž.'-]*){1,4}"
     r"\s+\d{3,8}(?:\s+[A-Za-zÀ-ž]{2,6})?"
@@ -398,7 +400,13 @@ def recognize_text_boxes(image, source_language, language_correction=True):
 
 
 def recognize_text(image, source_language):
-    return [box[0] for box in recognize_text_boxes(image, source_language)]
+    # A caption scrolling out at the top edge is only half visible and OCR turns it into
+    # garbage such as "scneucnenegger unristan ou7o tu"; it was read in full in earlier scans.
+    return [
+        box[0]
+        for box in recognize_text_boxes(image, source_language)
+        if box[2] > CLIPPED_EDGE_PX
+    ]
 
 
 def normalize_line(line):
@@ -584,12 +592,43 @@ def parse_attendee_boxes(boxes, names):
     return found
 
 
+def fold_text(text):
+    # OCR often drops umlauts between scans ("lässt"/"lasst"), so compare without them.
+    decomposed = unicodedata.normalize("NFD", text.casefold())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
 def comparable_line(line):
-    return re.sub(r"[^\wÀ-ž]+", " ", line.casefold()).strip()
+    return re.sub(r"[^\wÀ-ž]+", " ", fold_text(line)).strip()
 
 
 def comparable_words(line):
-    return COMPARABLE_WORD_PATTERN.findall(line.casefold())
+    return COMPARABLE_WORD_PATTERN.findall(fold_text(line))
+
+
+def similar_text(left, right):
+    if not left or not right:
+        return False
+    matcher = difflib.SequenceMatcher(None, left, right, autojunk=False)
+    return (
+        matcher.real_quick_ratio() >= OCR_MATCH_RATIO
+        and matcher.quick_ratio() >= OCR_MATCH_RATIO
+        and matcher.ratio() >= OCR_MATCH_RATIO
+    )
+
+
+def fuzzy_revision(old_value, new_value):
+    """Compare lines that differ only by OCR noise, such as a misread last word."""
+    if len(new_value) > len(old_value) and similar_text(old_value, new_value[: len(old_value)]):
+        return "longer"
+    if similar_text(old_value, new_value):
+        return "same"
+    size = len(new_value)
+    if size < len(old_value) and (
+        similar_text(new_value, old_value[:size]) or similar_text(new_value, old_value[-size:])
+    ):
+        return "shorter"
+    return "different"
 
 
 def contains_word_sequence(container, candidate):
@@ -636,6 +675,8 @@ def line_revision(old_line, new_line):
     overlap, _direction = boundary_overlap(old_words, new_words)
     if meaningful_overlap(old_words, new_words, overlap):
         return "overlap"
+    if min(len(old_words), len(new_words)) >= MIN_OCR_OVERLAP_WORDS:
+        return fuzzy_revision(old_value, new_value)
     return "different"
 
 
@@ -726,7 +767,7 @@ def merge_ocr_fragments(lines):
     return " ".join(merged)
 
 
-def find_live_entry(line, speaker):
+def find_live_entry(line, speaker, orphan=False):
     comparable = comparable_line(line)
     recent_entries = list(reversed(state["entries"][-40:]))
     for entry in recent_entries:
@@ -747,13 +788,23 @@ def find_live_entry(line, speaker):
                 if revision in ("longer", "shorter", "overlap"):
                     return entry, revision
 
+    # Text that scrolled up keeps showing after its speaker heading left the area, so it
+    # is attributed to the current speaker. Skip it when any recent entry already has it.
+    if orphan or len(comparable_words(line)) >= MIN_OCR_OVERLAP_WORDS:
+        for entry in recent_entries:
+            if not entry["speaker"] and line_revision(entry["source"], line) in ("same", "shorter"):
+                return entry, "shorter"
+
+    latest = True
     for entry in recent_entries:
         if entry["speaker"] or entry["context"] != speaker:
             continue
         revision = line_revision(entry["source"], line)
-        if revision in ("longer", "overlap"):
+        if latest and revision in ("longer", "overlap"):
             return entry, revision
-        break
+        if revision == "longer" and len(comparable_words(entry["source"])) >= MIN_OCR_OVERLAP_WORDS:
+            return entry, revision
+        latest = False
     return None, "different"
 
 
@@ -771,7 +822,7 @@ def add_entry(source, translation, speaker, context):
     return ("upsert", entry["id"], source, translation, speaker, context)
 
 
-def upsert_ocr_line(line, source_language, names, speaker_context=None):
+def upsert_ocr_line(line, source_language, names, speaker_context=None, orphan=False):
     clean = normalize_line(line)
     if not clean:
         return None
@@ -791,7 +842,7 @@ def upsert_ocr_line(line, source_language, names, speaker_context=None):
         if speaker_context is None
         else speaker_context
     )
-    entry, revision = find_live_entry(clean, speaker)
+    entry, revision = find_live_entry(clean, speaker, orphan)
     if entry is not None:
         state["active_entry_id"] = entry["id"]
         if revision in ("same", "shorter"):
@@ -885,10 +936,11 @@ def is_avatar_initials(line, nearby_labels):
 def process_ocr_lines(lines, source_language, names):
     state["revision_entry_id"] = state["active_entry_id"]
     scan_speaker = state["current_speaker"]
+    heading_seen = False
     text_lines = []
 
     def flush_text():
-        nonlocal text_lines, scan_speaker
+        nonlocal text_lines, scan_speaker, heading_seen
         text = merge_ocr_fragments(text_lines)
         text_lines = []
         if not text:
@@ -899,11 +951,13 @@ def process_ocr_lines(lines, source_language, names):
                 source_language,
                 names,
                 speaker_context=scan_speaker,
+                orphan=not heading_seen,
             )
             if event is not None:
                 events.put(event)
             if canonical_speaker_label(segment, names):
                 scan_speaker = state["current_speaker"]
+                heading_seen = True
 
     cleaned = [clean for clean in (normalize_line(line) for line in lines) if clean]
     labels = [canonical_speaker_label(clean, names) for clean in cleaned]
@@ -913,6 +967,7 @@ def process_ocr_lines(lines, source_language, names):
         if speaker_label:
             flush_text()
             scan_speaker = speaker_label
+            heading_seen = True
             event = upsert_ocr_line(
                 clean,
                 source_language,

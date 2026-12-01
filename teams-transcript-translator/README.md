@@ -84,7 +84,7 @@ The `English` and `German` input selector can be changed while OCR is running. T
 
 Speaker context is taken from names visible in the current scan and retained between scans. If the selected area starts in the middle of a message and no previous speaker is known, that first fragment remains without a speaker until a name is recognized.
 
-OCR lines belonging to the same visible speaker block are shown as one paragraph. Repeated fragments, shorter OCR fragments, and overlapping revisions are merged when they clearly refer to the same text.
+OCR lines belonging to the same visible speaker block are shown as one paragraph. Repeated fragments, shorter OCR fragments, and overlapping revisions are merged when they clearly refer to the same text. Matching ignores diacritics and tolerates small OCR differences, and text that scrolled up after its speaker name left the area is skipped when a recent line already contains it. A line cut off at the top edge of the area is ignored, because it was read in full before it scrolled up.
 
 When a speaker returns after another speaker, the speaker heading is shown again. This keeps a short utterance from absorbing the next speaker's text.
 
