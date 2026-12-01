@@ -27,11 +27,10 @@ The sidebar has four sections: `Live`, `History`, `Vocabulary`, and `Participant
 
 ### Live
 
-1. Choose `English` or `German` as the meeting language.
-2. Click `Select area` and drag over the Teams live transcript on the primary display. `Esc` or a right click cancels. A preview of the captured area appears, so you can check that it covers the transcript before you start; the toolbar button shows the area size and selects a different area later.
-3. Click `Start`. Speaker blocks appear with the original text on the left and the Slovak translation on the right. Lines still being translated show `Translating…`. The view follows new text; when you scroll up, a `Jump to latest` button brings you back.
-4. `Show` switches between `Both`, `Slovak` only, and `Original` only.
-5. Click `Stop` to save the transcript.
+1. Click `Select area` and drag over the Teams live transcript on the primary display. `Esc` or a right click cancels. A preview of the captured area appears, so you can check that it covers the transcript before you start; the toolbar button shows the area size and selects a different area later.
+2. Click `Start`. Speaker blocks appear with the original text on the left and the Slovak translation on the right. Lines still being translated show `Translating…`. The view follows new text; when you scroll up, a `Jump to latest` button brings you back.
+3. `Show` switches between `Both`, `Slovak` only, and `Original` only.
+4. Click `Stop` to save the transcript.
 
 After clicking `Stop`, the current transcript is saved automatically as two UTF-8 text files: one original and one Slovak translation. Each `Start` begins a new transcript: it clears the previous one and `Stop` writes a new file pair under `transcripts/YYYY/MM/DD/` with a time-based filename, so a later session never appends to or continues an earlier file. If the app is closed while OCR is running, the current transcript is saved then as well. If saving fails, the app shows the error and closes only when you close the window again.
 
@@ -41,7 +40,7 @@ After clicking `Stop`, the current transcript is saved automatically as two UTF-
 
 ### Vocabulary
 
-When transcription is stopped, `Vocabulary` shows the most frequent words of a session with Slovak translations. Choose `Current session` or a saved transcript and the word language. Common helper words, names, and words already marked as known are omitted. Translations appear as the model finishes them.
+When transcription is stopped, `Vocabulary` shows the most frequent words of a session with Slovak translations. Choose `Current session` or a saved transcript and the word language; only words from sentences detected in that language are counted. Common helper words, names, and words already marked as known are omitted. Translations appear as the model finishes them.
 
 Select the words you already know and click `Mark as known`; `Undo` in the notification restores them. The known-word list is stored locally in `known_words.txt` and is reused in future sessions. Completed vocabulary translations are cached in `vocabulary_translations.txt`, so reloading the list does not translate the same word again. While transcription runs, the list is paused so the model stays free for the live meeting.
 
@@ -80,7 +79,7 @@ Edit names one per line and click `Save`; `Revert` discards unsaved changes. Lin
 
 Names are added as displayed, including suffixes such as `6076 ED` or `BCR`, and are saved to `names.txt` immediately (after `Stop` while transcription runs). Only text directly above a `Required`, `Optional`, or `Sent on` line counts as an attendee, which skips the meeting description, headings, avatar initials, and e-mail addresses. Names already covered by an existing entry, for example `Plaskur Daniel 6076 ED` when `Plaskur Daniel` exists, are not duplicated. A row cut off at the bottom of the area is picked up after scrolling. OCR can drop diacritics such as `Ćorović` → `Corović`; fix those in the editor and click `Save`.
 
-The `English` and `German` input selector can be changed while OCR is running. The next screen scan uses the selected language.
+There is no language switch. OCR reads English and German together, and each sentence is translated from its detected language, so meetings that switch between English and German need no input. Detection uses language-specific function words and German letters (`ä ö ü ß`); a sentence without such hints, such as `OK`, keeps the language of its line or the previous line.
 
 Speaker context is taken from names visible in the current scan and retained between scans. If the selected area starts in the middle of a message and no previous speaker is known, that first fragment remains without a speaker until a name is recognized.
 

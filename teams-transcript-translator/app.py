@@ -104,6 +104,13 @@ STOPWORDS = {
         ).split()
     ),
 }
+OCR_LANGUAGES = ["de-DE", "en-US"]
+# "am" and "will" are common German words too ("am Montag", "ich will").
+ENGLISH_ONLY_WORDS = STOPWORDS["English"] - STOPWORDS["German"] - {"am", "will"}
+GERMAN_ONLY_WORDS = STOPWORDS["German"] - STOPWORDS["English"]
+GERMAN_LETTER_PATTERN = re.compile(r"[äöüßÄÖÜ]")
+SENTENCE_BREAK_PATTERN = re.compile(r"(?<=[.!?])\s+(?=[A-ZÀ-Ž0-9_\"„“])")
+TRANSLATION_CACHE_LIMIT = 5000
 
 events = queue.Queue()
 translation_requests = queue.Queue()
@@ -123,7 +130,8 @@ state = {
     "current_speaker": "",
     "model": None,
     "tokenizer": None,
-    "source_language": "English",
+    "last_language": "English",
+    "translation_cache": {},
     "transcript_saved": False,
     "saved_paths": None,
     "names": [],
@@ -359,7 +367,7 @@ def capture_image(region):
     return image
 
 
-def recognize_text_boxes(image, source_language, language_correction=True):
+def recognize_text_boxes(image, languages=OCR_LANGUAGES, language_correction=True):
     """Return (text, left, top, width, height) in pixels, ordered top to bottom."""
     if Vision is None:
         raise RuntimeError(
@@ -368,7 +376,7 @@ def recognize_text_boxes(image, source_language, language_correction=True):
 
     request = Vision.VNRecognizeTextRequest.alloc().init()
     request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
-    request.setRecognitionLanguages_(["en-US" if source_language == "English" else "de-DE"])
+    request.setRecognitionLanguages_(languages)
     request.setUsesLanguageCorrection_(language_correction)
 
     handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(image, {})
@@ -399,12 +407,12 @@ def recognize_text_boxes(image, source_language, language_correction=True):
     return boxes
 
 
-def recognize_text(image, source_language):
+def recognize_text(image):
     # A caption scrolling out at the top edge is only half visible and OCR turns it into
     # garbage such as "scneucnenegger unristan ou7o tu"; it was read in full in earlier scans.
     return [
         box[0]
-        for box in recognize_text_boxes(image, source_language)
+        for box in recognize_text_boxes(image)
         if box[2] > CLIPPED_EDGE_PX
     ]
 
@@ -822,7 +830,7 @@ def add_entry(source, translation, speaker, context):
     return ("upsert", entry["id"], source, translation, speaker, context)
 
 
-def upsert_ocr_line(line, source_language, names, speaker_context=None, orphan=False):
+def upsert_ocr_line(line, names, speaker_context=None, orphan=False):
     clean = normalize_line(line)
     if not clean:
         return None
@@ -849,7 +857,7 @@ def upsert_ocr_line(line, source_language, names, speaker_context=None, orphan=F
             return None
         source = merge_ocr_text(entry["source"], clean)
         entry["source"] = source
-        entry["translation"] = translate_line(source, source_language, names)
+        entry["translation"] = translate_line(source, names)
         return (
             "upsert",
             entry["id"],
@@ -859,7 +867,7 @@ def upsert_ocr_line(line, source_language, names, speaker_context=None, orphan=F
             entry["context"],
         )
 
-    translated = translate_line(clean, source_language, names)
+    translated = translate_line(clean, names)
     return add_entry(clean, translated, False, speaker)
 
 
@@ -933,7 +941,7 @@ def is_avatar_initials(line, nearby_labels):
     )
 
 
-def process_ocr_lines(lines, source_language, names):
+def process_ocr_lines(lines, names):
     state["revision_entry_id"] = state["active_entry_id"]
     scan_speaker = state["current_speaker"]
     heading_seen = False
@@ -948,7 +956,6 @@ def process_ocr_lines(lines, source_language, names):
         for segment in split_embedded_speaker(text, names):
             event = upsert_ocr_line(
                 segment,
-                source_language,
                 names,
                 speaker_context=scan_speaker,
                 orphan=not heading_seen,
@@ -970,7 +977,6 @@ def process_ocr_lines(lines, source_language, names):
             heading_seen = True
             event = upsert_ocr_line(
                 clean,
-                source_language,
                 names,
                 speaker_context=scan_speaker,
             )
@@ -1322,8 +1328,6 @@ def retranslate_entries(entry_ids):
     # Start replaces state["entries"] with a new list, so this one stays bound to its session.
     session = state["session"]
     entries = state["entries"]
-    language = state["source_language"]
-
     def run():
         saved_paths = state["saved_paths"]
         for entry_id in entry_ids:
@@ -1332,7 +1336,7 @@ def retranslate_entries(entry_ids):
                 continue
             source = entry["source"]
             try:
-                translation = translate_line(source, language, tuple(state["names"]))
+                translation = translate_line(source, tuple(state["names"]))
             except Exception as exc:
                 events.put(("error", f"Translating edits failed: {exc}"))
                 return
@@ -1443,13 +1447,57 @@ def translate_text(text, source_language):
     return result
 
 
-def translate_line(line, source_language, names):
+def language_score(text):
+    """Positive for English, negative for German, 0 when the text gives no hint."""
+    words = [word.casefold() for word in WORD_PATTERN.findall(text)]
+    english = sum(word in ENGLISH_ONLY_WORDS for word in words)
+    german = sum(word in GERMAN_ONLY_WORDS for word in words)
+    return english - german - len(GERMAN_LETTER_PATTERN.findall(text))
+
+
+def detect_language(text, fallback):
+    score = language_score(text)
+    if score > 0:
+        return "English"
+    if score < 0:
+        return "German"
+    return fallback
+
+
+def split_sentences(text):
+    return [sentence.strip() for sentence in SENTENCE_BREAK_PATTERN.split(text) if sentence.strip()]
+
+
+def language_sentences(text, fallback):
+    """Yield (language, sentence); short replies such as "OK" take the language of the line."""
+    line_language = detect_language(text, fallback)
+    for sentence in split_sentences(text):
+        yield detect_language(sentence, line_language), sentence
+
+
+def translate_sentence(sentence, language):
+    cache = state["translation_cache"]
+    key = (language, sentence)
+    if key not in cache:
+        if len(cache) >= TRANSLATION_CACHE_LIMIT:
+            cache.clear()
+        cache[key] = translate_text(sentence, language)
+    return cache[key]
+
+
+def translate_line(line, names):
     speaker_label = canonical_speaker_label(line, names)
     if speaker_label:
         return speaker_label
     prefix, body = split_speaker(line)
     protected, replacements = protect_names(body, names)
-    translated = translate_text(protected, source_language)
+    # Meetings switch between English and German, so each sentence is translated from its
+    # own language. Unchanged sentences of a growing caption come from the cache.
+    state["last_language"] = detect_language(protected, state["last_language"])
+    translated = " ".join(
+        translate_sentence(sentence, language)
+        for language, sentence in language_sentences(protected, state["last_language"])
+    )
     return prefix + restore_names(translated, replacements)
 
 
@@ -1469,12 +1517,19 @@ def frequent_words(
         for word in WORD_PATTERN.findall(name)
     }
     stopwords = STOPWORDS[source_language]
+    line_language = source_language
 
     for entry in entries:
         if entry.get("speaker"):
             continue
         _, body = split_speaker(entry["source"])
-        for token in WORD_PATTERN.findall(body):
+        line_language = detect_language(body, line_language)
+        sentences = [
+            sentence
+            for language, sentence in language_sentences(body, line_language)
+            if language == source_language
+        ]
+        for token in WORD_PATTERN.findall(" ".join(sentences)):
             word = token.casefold()
             if (
                 len(word) < 3
@@ -1523,11 +1578,10 @@ def capture_loop(session):
     while capture_active(session):
         started = time.monotonic()
         try:
-            source_language = state["source_language"]
             image = capture_image(state["region"])
-            lines = recognize_text(image, source_language)
+            lines = recognize_text(image)
             names = tuple(state["names"])
-            process_ocr_lines(lines, source_language, names)
+            process_ocr_lines(lines, names)
             if capture_active(session):
                 events.put(("status", "Transcribing"))
         except Exception as exc:
@@ -1541,7 +1595,7 @@ def capture_loop(session):
             time.sleep(remaining)
 
 
-def start_capture(source_language):
+def start_capture():
     if state["region"] is None:
         raise RuntimeError("Select the transcript area first.")
     if state["running"]:
@@ -1551,7 +1605,7 @@ def start_capture(source_language):
 
     state["session"] += 1
     state["running"] = True
-    state["source_language"] = source_language
+    state["translation_cache"] = {}
     state["entries"] = []
     state["transcript_saved"] = False
     state["saved_paths"] = None
@@ -1694,7 +1748,6 @@ class Api:
     def snapshot(self):
         return {
             "running": state["running"],
-            "language": state["source_language"],
             "region": state["region"],
             "attendee_area": state["attendee_region"] is not None,
             "entries": [entry_payload(entry) for entry in list(state["entries"])],
@@ -1703,13 +1756,6 @@ class Api:
             "names_dirty": state["names_dirty"],
             "saved": state["saved_paths"] is not None,
         }
-
-    def set_language(self, language):
-        if language not in STOPWORDS:
-            raise RuntimeError(f"Unsupported language: {language}")
-        state["source_language"] = language
-        state["active_entry_id"] = None
-        return language
 
     def select_area(self, kind):
         def done(region):
@@ -1744,7 +1790,7 @@ class Api:
         with self._lock:
             if self._edit["active"]:
                 self._apply_edit(draft, translate=False)
-            start_capture(state["source_language"])
+            start_capture()
             return self.snapshot()
 
     def stop(self, draft=None):
@@ -1858,7 +1904,7 @@ class Api:
             return {"needs_area": True}
         boxes = recognize_text_boxes(
             capture_image(state["attendee_region"]),
-            "English",
+            ["en-US"],
             language_correction=False,
         )
         current = normalize_names(text.splitlines())

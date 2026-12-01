@@ -11,7 +11,6 @@
     view: "live",
     running: false,
     editing: false,
-    language: "English",
     region: null,
     preview: null,
     attendeeArea: false,
@@ -23,7 +22,7 @@
     editBaseText: "",
     editStartCount: 0,
     history: { items: null, selected: null, detail: null, tab: "both", loading: false },
-    vocab: { requestId: 0, rows: [], language: "English", languageTouched: false, loaded: false },
+    vocab: { requestId: 0, rows: [], language: "English", loaded: false },
   };
 
   const live = {
@@ -143,7 +142,6 @@
     const lines = store.entries.filter((entry) => !entry.speaker).length;
     const parts = [];
     if (store.region) parts.push(`Area ${store.region[2]} × ${store.region[3]}`);
-    parts.push(store.language);
     if (lines) parts.push(plural(lines, "line"));
     $("status-meta").textContent = parts.join(" · ");
   }
@@ -213,17 +211,12 @@
 
   function applySnapshot(snapshot) {
     store.running = snapshot.running;
-    store.language = snapshot.language;
     store.region = snapshot.region;
     store.attendeeArea = snapshot.attendee_area;
     store.entries = snapshot.entries;
     if (!snapshot.editing && store.editing) closeEditor();
     store.names = snapshot.names;
     if (!namesDirty()) setNamesEditor(snapshot.names);
-    for (const radio of document.querySelectorAll('input[name="language"]')) {
-      radio.checked = radio.value === store.language;
-    }
-    if (!store.vocab.languageTouched) setVocabLanguage(store.language);
     renderTranscript();
     updateLiveControls();
     updateNamesBadge();
@@ -279,12 +272,10 @@
     startStep.dataset.current = String(Boolean(store.region));
     $("step-start-btn").disabled = !store.region;
     $("step-area-btn").querySelector("span").textContent = store.region ? "Change area" : "Select area";
-    $("step-language-value").textContent = store.language;
     const preview = $("area-preview");
     preview.hidden = !store.preview;
     if (store.preview) preview.src = store.preview;
 
-    $("source-head").textContent = `Original · ${store.language}`;
     $("vocab-blocked").hidden = !store.running;
     $("vocab-card").hidden = store.running;
     updateEditorNote();
@@ -317,7 +308,7 @@
     const row = el(
       "div",
       { class: "row" },
-      el("p", { class: "src", lang: LANGUAGE_CODES[store.language] || "en" }),
+      el("p", { class: "src" }),
       el("p", { class: "tr", lang: "sk" }),
     );
     fillRow(row, entry);
@@ -457,20 +448,6 @@
         : "Drag over the Teams transcript. Press Esc to cancel.",
     );
     await call("select_area", kind);
-  }
-
-  async function changeLanguage(language) {
-    const result = await call("set_language", language);
-    if (result === FAILED) {
-      for (const radio of document.querySelectorAll('input[name="language"]')) {
-        radio.checked = radio.value === store.language;
-      }
-      return;
-    }
-    store.language = result;
-    if (!store.vocab.languageTouched) setVocabLanguage(result);
-    setStatus(`Meeting language: ${result}`);
-    updateLiveControls();
   }
 
   // Editing
@@ -1338,15 +1315,11 @@
     for (const button of document.querySelectorAll(".nav-item")) {
       button.addEventListener("click", () => showView(button.dataset.view));
     }
-    for (const radio of document.querySelectorAll('input[name="language"]')) {
-      radio.addEventListener("change", () => changeLanguage(radio.value));
-    }
     for (const radio of document.querySelectorAll('input[name="layout"]')) {
       radio.addEventListener("change", () => setLayout(radio.value));
     }
     for (const radio of document.querySelectorAll('input[name="vocab-language"]')) {
       radio.addEventListener("change", () => {
-        store.vocab.languageTouched = true;
         setVocabLanguage(radio.value);
         loadVocabulary();
       });

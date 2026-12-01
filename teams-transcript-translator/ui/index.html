@@ -82,12 +82,6 @@
             <span class="run-state" id="run-state" data-state="idle">Ready</span>
           </div>
           <div class="toolbar">
-            <fieldset class="segmented" id="language-group">
-              <legend class="sr-only">Meeting language</legend>
-              <label><input type="radio" name="language" value="English" checked><span>English</span></label>
-              <label><input type="radio" name="language" value="German"><span>German</span></label>
-            </fieldset>
-
             <button class="btn area-btn" type="button" id="area-btn" title="Drag over the Teams transcript on the main display">
               <span class="area-thumb" id="area-thumb" aria-hidden="true">
                 <svg class="icon" aria-hidden="true"><use href="#i-area"/></svg>
@@ -119,7 +113,7 @@
         <div class="live-body">
           <div class="transcript layout-both" id="transcript" tabindex="0" aria-label="Live transcript" hidden>
             <div class="column-heads" aria-hidden="true">
-              <span class="src" id="source-head">Original · English</span>
+              <span class="src" id="source-head">Original · English / German</span>
               <span class="tr">Slovak</span>
             </div>
             <div id="transcript-blocks"></div>
@@ -127,15 +121,8 @@
 
           <div class="empty-state" id="live-empty">
             <div class="onboarding" id="onboarding">
-              <h2>Translate a Teams meeting in three steps</h2>
+              <h2>Translate a Teams meeting in two steps</h2>
               <ol class="steps">
-                <li class="step" id="step-language" data-done="true">
-                  <span class="step-mark" aria-hidden="true"></span>
-                  <div class="step-body">
-                    <h3>Choose the meeting language</h3>
-                    <p>Currently <strong id="step-language-value">English</strong>. You can switch it at any time, even during the meeting.</p>
-                  </div>
-                </li>
                 <li class="step" id="step-area">
                   <span class="step-mark" aria-hidden="true"></span>
                   <div class="step-body">
@@ -153,7 +140,7 @@
                   <span class="step-mark" aria-hidden="true"></span>
                   <div class="step-body">
                     <h3>Start transcribing</h3>
-                    <p>The area is read every second. Stop saves the original and the Slovak translation.</p>
+                    <p>The area is read every second. English and German are detected per sentence. Stop saves the original and the Slovak translation.</p>
                     <button class="btn primary" type="button" id="step-start-btn" disabled>
                       <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
                       <span>Start</span>
