@@ -60,6 +60,11 @@ COMPARABLE_WORD_PATTERN = re.compile(r"[A-Za-zÀ-ž0-9]+")
 MIN_OCR_OVERLAP_WORDS = 3
 OCR_MATCH_RATIO = 0.9
 CLIPPED_EDGE_PX = 1.0
+# Vision ends a box cut by the right or bottom edge 2 px before it; full lines end 4+ px away.
+CLIPPED_FAR_EDGE_PX = 2.5
+CAPTION_MARGIN_PX = 12
+AREA_FOLLOW_INTERVAL = 5.0
+AREA_FOLLOW_MIN_SHIFT = 4
 SPEAKER_BADGE_PATTERN = re.compile(
     r"[A-ZÀ-Ž][A-Za-zÀ-ž.'-]*(?:\s+[A-ZÀ-Ž][A-Za-zÀ-ž.'-]*){1,4}"
     r"\s+\d{3,8}(?:\s+[A-Za-zÀ-ž]{2,6})?"
@@ -127,6 +132,8 @@ state = {
     "next_entry_id": 0,
     "active_entry_id": None,
     "revision_entry_id": None,
+    "area_checked_at": 0.0,
+    "clip_warned": False,
     "current_speaker": "",
     "model": None,
     "tokenizer": None,
@@ -407,14 +414,35 @@ def recognize_text_boxes(image, languages=OCR_LANGUAGES, language_correction=Tru
     return boxes
 
 
+def clipped_edges(box, width, height):
+    _, left, top, box_width, box_height = box
+    edges = set()
+    if top <= CLIPPED_EDGE_PX:
+        edges.add("top")
+    if top + box_height >= height - CLIPPED_FAR_EDGE_PX:
+        edges.add("bottom")
+    if left <= CLIPPED_EDGE_PX:
+        edges.add("left")
+    if left + box_width >= width - CLIPPED_FAR_EDGE_PX:
+        edges.add("right")
+    return edges
+
+
 def recognize_text(image):
-    # A caption scrolling out at the top edge is only half visible and OCR turns it into
-    # garbage such as "scneucnenegger unristan ou7o tu"; it was read in full in earlier scans.
-    return [
-        box[0]
-        for box in recognize_text_boxes(image)
-        if box[2] > CLIPPED_EDGE_PX
-    ]
+    """Return fully visible lines and the side edges of the area that cut through text."""
+    width = Quartz.CGImageGetWidth(image)
+    height = Quartz.CGImageGetHeight(image)
+    lines = []
+    side_edges = set()
+    for box in recognize_text_boxes(image):
+        edges = clipped_edges(box, width, height)
+        side_edges |= edges & {"left", "right"}
+        # A caption scrolling out at the top is half visible and OCR turns it into garbage
+        # such as "scneucnenegger unristan ou7o tu". A left edge cuts off speaker names and
+        # line starts ("ould find a slot"). A line cut on the right only misses its end.
+        if not edges & {"top", "bottom", "left"}:
+            lines.append(box[0])
+    return lines, side_edges
 
 
 def normalize_line(line):
@@ -1574,13 +1602,78 @@ def capture_active(session):
     return state["running"] and state["session"] == session
 
 
+def caption_column(region, names):
+    """Return the screen x of the Teams speaker names nearest to the area, or None."""
+    x, y, width, height = region
+    screen = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
+    search_x = max(screen.origin.x, x - width)
+    search_width = min(screen.origin.x + screen.size.width, x + 2 * width) - search_x
+    image = capture_image((search_x, y, search_width, height))
+    scale = Quartz.CGImageGetWidth(image) / search_width
+    lefts = [
+        search_x + box[1] / scale
+        for box in recognize_text_boxes(image)
+        if box[1] > CLIPPED_EDGE_PX and canonical_speaker_label(normalize_line(box[0]), names)
+    ]
+    if not lefts:
+        return None
+    return min((abs(left - x), left) for left in lefts)[1]
+
+
+def follow_captions(side_edges, names):
+    """Move the area when Teams shifts its centred captions, e.g. after the chat panel opens."""
+    now = time.monotonic()
+    if now - state["area_checked_at"] < AREA_FOLLOW_INTERVAL:
+        return
+    state["area_checked_at"] = now
+    region = state["region"]
+    column = caption_column(region, names)
+    if column is not None:
+        x = max(0, int(round(column - CAPTION_MARGIN_PX)))
+        if abs(x - region[0]) >= AREA_FOLLOW_MIN_SHIFT:
+            moved = [x, region[1], region[2], region[3]]
+            state["region"] = moved
+            state["clip_warned"] = False
+            try:
+                preview = preview_data_url(capture_image(moved))
+            except Exception:
+                preview = None
+            events.put(
+                {
+                    "type": "area",
+                    "kind": "transcript",
+                    "region": moved,
+                    "preview": preview,
+                    "message": "Teams captions moved, so the transcript area followed them.",
+                }
+            )
+            return
+    if not state["clip_warned"]:
+        state["clip_warned"] = True
+        side = " and ".join(sorted(side_edges))
+        events.put(
+            {
+                "type": "error",
+                "title": "Captions are cut off",
+                "message": (
+                    f"Teams captions are cut off at the {side} edge of the area, so speaker "
+                    "names or line starts are lost. Select the area again."
+                ),
+            }
+        )
+
+
 def capture_loop(session):
     while capture_active(session):
         started = time.monotonic()
         try:
             image = capture_image(state["region"])
-            lines = recognize_text(image)
+            lines, side_edges = recognize_text(image)
             names = tuple(state["names"])
+            if side_edges:
+                follow_captions(side_edges, names)
+            else:
+                state["clip_warned"] = False
             process_ocr_lines(lines, names)
             if capture_active(session):
                 events.put(("status", "Transcribing"))
@@ -1613,6 +1706,8 @@ def start_capture():
     state["active_entry_id"] = None
     state["current_speaker"] = ""
     state["revision_entry_id"] = None
+    state["area_checked_at"] = 0.0
+    state["clip_warned"] = False
     events.put(("reset",))
     events.put(("status", "Starting OCR…"))
     thread = threading.Thread(target=capture_loop, args=(state["session"],), daemon=True)

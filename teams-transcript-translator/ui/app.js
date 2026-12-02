@@ -1246,7 +1246,7 @@
         setStatus(payload.message);
         break;
       case "error":
-        showError(payload.message);
+        showError(payload.message, payload.title);
         break;
       case "reset":
         store.entries = [];
@@ -1301,6 +1301,12 @@
     warning.hidden = !payload.preview_error;
     warning.textContent = payload.preview_error || "";
     if (payload.preview_error) showError(payload.preview_error, "Can't capture the screen");
+    if (payload.message) {
+      setStatus(payload.message);
+      toast(payload.message);
+      updateLiveControls();
+      return;
+    }
     setStatus(`Area selected: ${payload.region[2]} × ${payload.region[3]}. ${store.running ? "Reading the new area." : "Ready to start."}`);
     updateLiveControls();
     if (store.view === "live") {
