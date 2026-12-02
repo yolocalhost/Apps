@@ -1664,7 +1664,10 @@ def follow_captions(side_edges, names):
                 }
             )
             return
-    if not state["clip_warned"]:
+        # The names already sit just inside the area, so the text at the left edge is an
+        # avatar or icon, not a caption.
+        side_edges = side_edges - {"left"}
+    if side_edges and not state["clip_warned"]:
         state["clip_warned"] = True
         side = " and ".join(sorted(side_edges))
         events.put(
