@@ -428,11 +428,18 @@ def clipped_edges(box, width, height):
     return edges
 
 
-def recognize_text(image):
+def pane_is_full(boxes, height):
+    """Return True when captions reach the bottom of the area, so older ones scroll out at the top."""
+    tallest = max(box[4] for box in boxes)
+    last = boxes[-1]
+    return last[2] + last[4] >= height - 2 * tallest
+
+
+def recognize_text(image, names=()):
     """Return fully visible lines and the side edges of the area that cut through text."""
     width = Quartz.CGImageGetWidth(image)
     height = Quartz.CGImageGetHeight(image)
-    lines = []
+    kept = []
     side_edges = set()
     for box in recognize_text_boxes(image):
         edges = clipped_edges(box, width, height)
@@ -441,8 +448,17 @@ def recognize_text(image):
         # such as "scneucnenegger unristan ou7o tu". A left edge cuts off speaker names and
         # line starts ("ould find a slot"). A line cut on the right only misses its end.
         if not edges & {"top", "bottom", "left"}:
-            lines.append(box[0])
-    return lines, side_edges
+            kept.append(box)
+    # Teams also clips the top caption at its own pane edge, inside the area, which OCR reads
+    # as "IVEVEITICIESS" or "Balazs 60/6 ED". Every caption was read in full lower in the
+    # pane before it scrolled up, so the top line is dropped unless it is a speaker name.
+    if (
+        len(kept) > 1
+        and pane_is_full(kept, height)
+        and not canonical_speaker_label(normalize_line(kept[0][0]), names)
+    ):
+        kept = kept[1:]
+    return [box[0] for box in kept], side_edges
 
 
 def normalize_line(line):
@@ -1668,8 +1684,8 @@ def capture_loop(session):
         started = time.monotonic()
         try:
             image = capture_image(state["region"])
-            lines, side_edges = recognize_text(image)
             names = tuple(state["names"])
+            lines, side_edges = recognize_text(image, names)
             if side_edges:
                 follow_captions(side_edges, names)
             else:
